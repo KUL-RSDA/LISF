@@ -32,6 +32,7 @@ else
 
 fi
 
+export ESMF_TRACE=1
 export LDT_ARCH=linux_ifx
 export LIS_ARCH=linux_ifx
 export LDT_MARCH="-march=native"
