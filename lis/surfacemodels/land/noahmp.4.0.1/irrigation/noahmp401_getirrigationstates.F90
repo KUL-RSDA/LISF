@@ -108,7 +108,13 @@ subroutine noahmp401_getirrigationstates(n,irrigState)
   real                 :: timestep, shift_otimes, shift_otimee
   real                 :: AWS
   real                 :: Dtime
-  real, allocatable    :: placeshdmax(:,:), placeshdmin(:,:)
+  ! SHDMAX/SHDMIN are static maps from the parameter file: read them once per nest
+  ! (on the first call) and keep them, instead of reopening the parameter file on
+  ! every rank twice per time step
+  type shd_maps
+     real, allocatable :: shdmax(:,:), shdmin(:,:)
+  end type shd_maps
+  type(shd_maps), allocatable, save :: shd(:)
   real                 :: sfctemp, tempcheck
 
   type(ESMF_Field)     :: irriggwratioField
@@ -152,11 +158,13 @@ subroutine noahmp401_getirrigationstates(n,irrigState)
        farrayPtr=irriggwratio,rc=rc)
   call LIS_verify(rc,'ESMF_FieldGet failed for Groundwater irrigation ratio')
 
-  allocate(placeshdmax(LIS_rc%lnc(n),LIS_rc%lnr(n)))
-  allocate(placeshdmin(LIS_rc%lnc(n),LIS_rc%lnr(n)))
-
-  call LIS_read_shdmax(n,placeshdmax)
-  call LIS_read_shdmin(n,placeshdmin)
+  if(.not.allocated(shd)) allocate(shd(LIS_rc%nnest))
+  if(.not.allocated(shd(n)%shdmax)) then
+     allocate(shd(n)%shdmax(LIS_rc%lnc(n),LIS_rc%lnr(n)))
+     allocate(shd(n)%shdmin(LIS_rc%lnc(n),LIS_rc%lnr(n)))
+     call LIS_read_shdmax(n,shd(n)%shdmax)
+     call LIS_read_shdmin(n,shd(n)%shdmin)
+  endif
 
 !----------------------------------------------------------------------
 ! Set start and end times for selected irrigation type
@@ -313,9 +321,9 @@ subroutine noahmp401_getirrigationstates(n,irrigState)
                  
                  !shdmin = minval(NOAHMP36_struc(n)%noahmp36(t)%shdfac_monthly)
                  !shdmax = maxval(NOAHMP36_struc(n)%noahmp36(t)%shdfac_monthly)
-                 shdmin =placeshdmin(LIS_surface(n,LIS_rc%lsm_index)%tile(t)%col,     &
+                 shdmin =shd(n)%shdmin(LIS_surface(n,LIS_rc%lsm_index)%tile(t)%col,     &
                                                        LIS_surface(n,LIS_rc%lsm_index)%tile(t)%row)
-                 shdmax =placeshdmax(LIS_surface(n,LIS_rc%lsm_index)%tile(t)%col,     &
+                 shdmax =shd(n)%shdmax(LIS_surface(n,LIS_rc%lsm_index)%tile(t)%col,     &
                                         LIS_surface(n,LIS_rc%lsm_index)%tile(t)%row)
                  
                ! let gsthresh be a function of the range, which means the larger
