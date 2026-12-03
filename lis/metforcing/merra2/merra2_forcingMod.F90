@@ -81,6 +81,10 @@ module merra2_forcingMod
      logical      :: reset_flag
 
      integer                :: mi
+     ! Box of the MERRA-2 grid (columns c0:c1, rows r0:r1) that holds every input
+     ! point the spatial interpolation of this process uses: read_merra2 reads
+     ! only this box (see merra2_input_box)
+     integer                :: c0, c1, r0, r1
      integer, allocatable   :: n111(:)
      integer, allocatable   :: n121(:)
      integer, allocatable   :: n211(:)
@@ -265,6 +269,8 @@ contains
           call LIS_endrun()
        endif
 
+       call merra2_input_box(n)
+
        call LIS_registerAlarm("MERRA2 forcing alarm",&
             86400.0,86400.0)
        merra2_struc(n)%startFlag = .true.
@@ -344,5 +350,84 @@ contains
     enddo   ! End nest loop
 
   end subroutine init_merra2
+
+!BOP
+!
+! !ROUTINE: merra2_input_box
+! \label{merra2_input_box}
+!
+! !INTERFACE:
+  subroutine merra2_input_box(n)
+! !USES:
+    use LIS_logMod, only : LIS_logunit
+    implicit none
+! !ARGUMENTS:
+    integer, intent(in) :: n
+!
+! !DESCRIPTION:
+!  Sets merra2\_struc(n)\%c0:c1, r0:r1: the smallest box of the MERRA-2 grid that
+!  holds every input point used by the spatial interpolation weights of this
+!  process (n111..n221, n112..n222, n113). read\_merra2 then reads only this box
+!  instead of the global field, so that each process decompresses only the
+!  chunks it needs. Points outside the box are never used by the interpolation.
+!  A domain that crosses the date line gets the full width of the grid.
+!EOP
+    integer :: nc
+
+    nc = merra2_struc(n)%ncold
+    merra2_struc(n)%c0 = nc + 1
+    merra2_struc(n)%c1 = 0
+    merra2_struc(n)%r0 = merra2_struc(n)%nrold + 1
+    merra2_struc(n)%r1 = 0
+
+    if(allocated(merra2_struc(n)%n111)) then
+       call add_points(merra2_struc(n)%n111)
+       call add_points(merra2_struc(n)%n121)
+       call add_points(merra2_struc(n)%n211)
+       call add_points(merra2_struc(n)%n221)
+    endif
+    if(allocated(merra2_struc(n)%n112)) then
+       call add_points(pack(merra2_struc(n)%n112, .true.))
+       call add_points(pack(merra2_struc(n)%n122, .true.))
+       call add_points(pack(merra2_struc(n)%n212, .true.))
+       call add_points(pack(merra2_struc(n)%n222, .true.))
+    endif
+    if(allocated(merra2_struc(n)%n113)) then
+       call add_points(merra2_struc(n)%n113)
+    endif
+
+    ! no input point (should not happen): read the whole grid
+    if(merra2_struc(n)%c1 < merra2_struc(n)%c0 .or. &
+         merra2_struc(n)%r1 < merra2_struc(n)%r0) then
+       merra2_struc(n)%c0 = 1
+       merra2_struc(n)%c1 = nc
+       merra2_struc(n)%r0 = 1
+       merra2_struc(n)%r1 = merra2_struc(n)%nrold
+    endif
+
+    write(LIS_logunit,*) '[INFO] MERRA2: reading grid columns ', &
+         merra2_struc(n)%c0,'-',merra2_struc(n)%c1,', rows ', &
+         merra2_struc(n)%r0,'-',merra2_struc(n)%r1
+
+  contains
+
+    ! extends the box by the input points k (1-based indices into the
+    ! ncold x nrold grid; values <= 0 are unused weights)
+    subroutine add_points(k)
+      integer, intent(in) :: k(:)
+      integer :: i, c, r
+
+      do i = 1, size(k)
+         if(k(i) < 1 .or. k(i) > merra2_struc(n)%mi) cycle
+         c = mod(k(i)-1, nc) + 1
+         r = (k(i)-1)/nc + 1
+         merra2_struc(n)%c0 = min(merra2_struc(n)%c0, c)
+         merra2_struc(n)%c1 = max(merra2_struc(n)%c1, c)
+         merra2_struc(n)%r0 = min(merra2_struc(n)%r0, r)
+         merra2_struc(n)%r1 = max(merra2_struc(n)%r1, r)
+      enddo
+    end subroutine add_points
+
+  end subroutine merra2_input_box
 end module merra2_forcingMod
 
