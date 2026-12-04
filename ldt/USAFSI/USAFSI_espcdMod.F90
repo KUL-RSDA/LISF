@@ -1,9 +1,9 @@
 !-----------------------BEGIN NOTICE -- DO NOT EDIT-----------------------
 ! NASA Goddard Space Flight Center
 ! Land Information System Framework (LISF)
-! Version 7.4
+! Version 7.8
 !
-! Copyright (c) 2022 United States Government as represented by the
+! Copyright (c) 2026 United States Government as represented by the
 ! Administrator of the National Aeronautics and Space Administration.
 ! All Rights Reserved.
 !-------------------------END NOTICE -- DO NOT EDIT-----------------------
@@ -11,7 +11,8 @@
 ! MODULE: USAFSI_espcdMod
 !
 ! REVISION HISTORY:
-! 17 Jul 2024  Eric Kemp  First version.  (Based on USAF_gofsMod.F90)
+! 17 Jul 2024  Eric Kemp      First version.  (Based on USAF_gofsMod.F90)
+! 16 Dec 2024  Yeosang Yoon   Updated ESPC-D SST file format (depth dimensions)
 !
 ! DESCRIPTION:
 ! Source code for reading US Navy ESPC-D data.
@@ -510,7 +511,7 @@ contains
 
        if (lens(1) .ne. nlon .or. &
             lens(2) .ne. nlat .or. &
-            lens(3) .ne. 1 .or. &
+            lens(3) .ne. 2 .or. &          !depth=2, updated 2024/10/31 
             lens(4) .ne. 1) then
           message(1) = &
                '[WARN] CANNOT GET DIMENSIONS FOR water_temp IN FILE'
@@ -647,7 +648,7 @@ contains
     logical*1, allocatable :: lb(:)
     logical*1, allocatable :: lo(:)
     real :: griddesci(50)
-    real, allocatable :: n11(:)
+    integer, allocatable :: n11(:)
     integer :: gindex
     real :: rlat
 
@@ -885,7 +886,7 @@ contains
     logical*1, allocatable :: lb(:)
     logical*1, allocatable :: lo(:)
     real :: griddesci(50)
-    real, allocatable :: n11(:)
+    integer, allocatable :: n11(:)
     integer :: gindex, nlat
 
     ! External subroutines

@@ -1,9 +1,9 @@
 !-----------------------BEGIN NOTICE -- DO NOT EDIT-----------------------
 ! NASA Goddard Space Flight Center
 ! Land Information System Framework (LISF)
-! Version 7.5
+! Version 7.8
 !
-! Copyright (c) 2024 United States Government as represented by the
+! Copyright (c) 2026 United States Government as represented by the
 ! Administrator of the National Aeronautics and Space Administration.
 ! All Rights Reserved.
 !-------------------------END NOTICE -- DO NOT EDIT-----------------------
@@ -88,6 +88,11 @@ module era5_forcingMod
      integer      :: mo1,mo2
 
      integer, allocatable :: G2P(:,:)
+     ! Part of the input that this process uses (see era5_input_box): grid
+     ! columns c0:c1 and rows r0:r1, and the land points p0:p1 (indices into the
+     ! npts land points of the forcing files) that lie in that box
+     integer                :: c0, c1, r0, r1
+     integer                :: p0, p1
      integer                :: mi
      integer, allocatable   :: n111(:)
      integer, allocatable   :: n121(:)
@@ -377,6 +382,8 @@ contains
        call LIS_verify(nf90_get_var(ftn,G2PId, era5_struc(n)%G2P),&
             'nf90_get_var failed for G2P in read_era5') 
        call LIS_verify(nf90_close(ftn))
+
+       call era5_input_box(n)
 #endif
        
        if ( LIS_rc%met_ecor(findex) == "lapse-rate" .or. &
@@ -389,5 +396,103 @@ contains
     
     
   end subroutine init_era5
+
+!BOP
+!
+! !ROUTINE: era5_input_box
+! \label{era5_input_box}
+!
+! !INTERFACE:
+  subroutine era5_input_box(n)
+! !USES:
+    use LIS_logMod, only : LIS_logunit
+    implicit none
+! !ARGUMENTS:
+    integer, intent(in) :: n
+!
+! !DESCRIPTION:
+!  Sets era5\_struc(n)\%c0:c1, r0:r1: the smallest box of the ERA5 grid that
+!  holds every input point used by the spatial interpolation weights of this
+!  process (n111..n221, n112..n222, n113), and era5\_struc(n)\%p0:p1: the range
+!  of land points (the npts points stored in the forcing files, mapped to the
+!  grid by G2P) that lie in this box. read\_era5 then reads only land points
+!  p0:p1 instead of all npts, and interp\_era5\_var fills only the box. Points
+!  outside the box are never used by the interpolation. A domain that crosses
+!  the date line gets the full width of the grid.
+!EOP
+    integer :: nc
+
+    nc = era5_struc(n)%ncold
+    era5_struc(n)%c0 = nc + 1
+    era5_struc(n)%c1 = 0
+    era5_struc(n)%r0 = era5_struc(n)%nrold + 1
+    era5_struc(n)%r1 = 0
+
+    if(allocated(era5_struc(n)%n111)) then
+       call add_points(era5_struc(n)%n111)
+       call add_points(era5_struc(n)%n121)
+       call add_points(era5_struc(n)%n211)
+       call add_points(era5_struc(n)%n221)
+    endif
+    if(allocated(era5_struc(n)%n112)) then
+       call add_points(pack(era5_struc(n)%n112, .true.))
+       call add_points(pack(era5_struc(n)%n122, .true.))
+       call add_points(pack(era5_struc(n)%n212, .true.))
+       call add_points(pack(era5_struc(n)%n222, .true.))
+    endif
+    if(allocated(era5_struc(n)%n113)) then
+       call add_points(era5_struc(n)%n113)
+    endif
+
+    ! no input point (should not happen): the whole grid
+    if(era5_struc(n)%c1 < era5_struc(n)%c0 .or. &
+         era5_struc(n)%r1 < era5_struc(n)%r0) then
+       era5_struc(n)%c0 = 1
+       era5_struc(n)%c1 = nc
+       era5_struc(n)%r0 = 1
+       era5_struc(n)%r1 = era5_struc(n)%nrold
+    endif
+
+    ! land points in the box (G2P > 0: index of the land point, else sea)
+    era5_struc(n)%p0 = minval(era5_struc(n)%G2P( &
+         era5_struc(n)%c0:era5_struc(n)%c1, &
+         era5_struc(n)%r0:era5_struc(n)%r1), &
+         mask=era5_struc(n)%G2P(era5_struc(n)%c0:era5_struc(n)%c1, &
+         era5_struc(n)%r0:era5_struc(n)%r1) > 0)
+    era5_struc(n)%p1 = maxval(era5_struc(n)%G2P( &
+         era5_struc(n)%c0:era5_struc(n)%c1, &
+         era5_struc(n)%r0:era5_struc(n)%r1))
+    ! no land point in the box (e.g. a process with only sea): read one point,
+    ! which interp_era5_var does not use
+    if(era5_struc(n)%p1 < 1 .or. era5_struc(n)%p0 > era5_struc(n)%p1) then
+       era5_struc(n)%p0 = 1
+       era5_struc(n)%p1 = 1
+    endif
+
+    write(LIS_logunit,*) '[INFO] ERA5: using grid columns ', &
+         era5_struc(n)%c0,'-',era5_struc(n)%c1,', rows ', &
+         era5_struc(n)%r0,'-',era5_struc(n)%r1,'; reading land points ', &
+         era5_struc(n)%p0,'-',era5_struc(n)%p1,' of ',era5_struc(n)%npts
+
+  contains
+
+    ! extends the box by the input points k (1-based indices into the
+    ! ncold x nrold grid; values <= 0 are unused weights)
+    subroutine add_points(k)
+      integer, intent(in) :: k(:)
+      integer :: i, c, r
+
+      do i = 1, size(k)
+         if(k(i) < 1 .or. k(i) > era5_struc(n)%mi) cycle
+         c = mod(k(i)-1, nc) + 1
+         r = (k(i)-1)/nc + 1
+         era5_struc(n)%c0 = min(era5_struc(n)%c0, c)
+         era5_struc(n)%c1 = max(era5_struc(n)%c1, c)
+         era5_struc(n)%r0 = min(era5_struc(n)%r0, r)
+         era5_struc(n)%r1 = max(era5_struc(n)%r1, r)
+      enddo
+    end subroutine add_points
+
+  end subroutine era5_input_box
 end module era5_forcingMod
 

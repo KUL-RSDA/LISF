@@ -18,7 +18,7 @@ module NoahMP50_module
 !  data structure containing the NoahMP 1-d variables (for v5.0 and later).
 !  The variables specified in the data structure include:
 !
-!  \begin{description}      
+!  \begin{description}
 !   \item[n]
 !     nest id. unit: -
 !   \item[latitude]
@@ -50,7 +50,7 @@ module NoahMP50_module
 !   \item[soiltype]
 !     soil type. unit: -
 !   \item[shdfac\_monthly]
-!     monthly values for green vegetation fraction. unit: 
+!     monthly values for green vegetation fraction. unit:
 !   \item[tbot]
 !     deep soil temperature. unit: K
 !   \item[urban\_vegetype]
@@ -80,21 +80,26 @@ module NoahMP50_module
 !   \item[crs\_opt]
 !     canopt stomatal resistance (1-$>$Ball-Berry; 2-$>$Jarvis). unit: -
 !   \item[btr\_opt]
-!     soil moisture factor for stomatal resistance (1-$>$Noah;2-$>$CLM;3-$>$SSiB). unit: -
+!     soil moisture factor for stomatal resistance
+!       (1-$>$Noah;2-$>$CLM;3-$>$SSiB). unit: -
 !   \item[runsfc\_opt]
-!     surface runoff (1->SIMGM; 2->SIMTOP; 3->Schaake96; 4->BATS; 5->MMF; 6->VIC; 7->XinAnJiang; 8->DynamicVIC)
+!     surface runoff (1->SIMGM; 2->SIMTOP; 3->Schaake96; 4->BATS; 5->MMF;
+!       6 ->VIC; 7->XinAnJiang; 8->DynamicVIC)
 !   \item[runsub\_opt]
-!     subsurface runoff (1->SIMGM; 2->SIMTOP; 3->Schaake96; 4->BATS; 5->MMF; 6->VIC; 7->XinAnJiang; 8->DynamicVIC)
+!     subsurface runoff (1->SIMGM; 2->SIMTOP; 3->Schaake96; 4->BATS; 5->MMF;
+!       6->VIC; 7->XinAnJiang; 8->DynamicVIC)
 !   \item[sfc\_opt]
 !     surface layer drag coeff (CH \& CM) (1-$>$M-O; 2-$>$Chen97). unit: -
 !   \item[frz\_opt]
 !     supercooled liquid water (1-$>$NY06; 2-$>$Koren99). unit: -
 !   \item[tksno\_opt]
-!     snow thermal conductivity (1->Yen1965; 2->Anderson1976; 3->constant; 4->Verseghy1991; 5->Yen1981). unit: -
+!     snow thermal conductivity (1->Yen1965; 2->Anderson1976; 3->constant;
+!       4->Verseghy1991; 5->Yen1981). unit: -
 !   \item[inf\_opt]
 !     frozen soil permeability (1-$>$NY06; 2-$>$Koren99). unit: -
 !   \item[rad\_opt]
-!     radiation transfer (1-$>$gap=F(3D,cosz); 2-$>$gap=0; 3-$>$gap=1-Fveg). unit: -
+!     radiation transfer (1-$>$gap=F(3D,cosz); 2-$>$gap=0; 3-$>$gap=1-Fveg).
+!       unit: -
 !   \item[alb\_opt]
 !     snow surface albedo (1-$>$BATS; 2-$>$CLASS). unit: -
 !   \item[snf\_opt]
@@ -106,7 +111,8 @@ module NoahMP50_module
 !   \item[gla\_opt]
 !     glacier option (1-$>$phase change; 2-$>$simple). unit: -
 !   \item[rsf\_opt]
-!     surface resistance (1-$>$Sakaguchi/Zeng;2-$>$Seller;3-$>$mod Sellers;4-$>$1+snow). unit: -
+!     surface resistance (1-$>$Sakaguchi/Zeng;2-$>$Seller;3-$>$mod Sellers;
+!        4-$>$1+snow). unit: -
 !   \item[soil\_opt]
 !     soil configuration option. unit: -
 !   \item[pedo\_opt]
@@ -114,9 +120,11 @@ module NoahMP50_module
 !   \item[crop\_opt]
 !     crop model option (0-$>$none; 1-$>$Liu et al.2016). unit: -
 !   \item[irr\_opt]
-!     irrigation scheme option (0->none; 1->always on; 2->trigger by planting/harvest dates; 3->trigger by LAI)
+!     irrigation scheme option (0->none; 1->always on; 2->trigger by
+!        planting/harvest dates; 3->trigger by LAI)
 !   \item[irrm\_opt]
-!     irrigation method option (0->fraction from input; 1->sprinkler; 2->micro/drip; 3->flood)
+!     irrigation method option (0->fraction from input; 1->sprinkler;
+!        2->micro/drip; 3->flood)
 !   \item[tdrn\_opt]
 !     tile drainage option (0->none; 1->simple drainage; 2->Hooghoudt's scheme)
 !   \item[urban\_opt]
@@ -357,216 +365,204 @@ module NoahMP50_module
 !  05/01/23: Cenlin He, update to work with refactored Noah-MP (v5.0 and later)
 
 !EOP
-   USE LisNoahmpParamType
+  USE LisNoahmpParamType
 
-    implicit none
+  implicit none
 
-    INTEGER, PRIVATE, PARAMETER :: MBAND = 2
-    INTEGER, PRIVATE, PARAMETER :: NSOIL = 4
-    INTEGER, PRIVATE, PARAMETER :: NSTAGE = 8
+  INTEGER, PRIVATE, PARAMETER :: MBAND = 2
+  INTEGER, PRIVATE, PARAMETER :: NSOIL = 4
+  INTEGER, PRIVATE, PARAMETER :: NSTAGE = 8
 
-    type, public :: noahmp50dec
-        !------------------------------------------------------
-        ! forcing
-        !------------------------------------------------------
-        real               :: tair
-        real               :: sfctmp    ! for snow DA
-        real               :: psurf
-        real               :: wind_e
-        real               :: wind_n
-        real               :: qair
-        real               :: swdown
-        real               :: lwdown
-        real               :: prcp
-        !--------------------------------------------------------
-        ! spatial parameter
-        !--------------------------------------------------------
-        integer            :: vegetype
-        integer            :: soiltype
-        real               :: tbot
-        real               :: planting
-        real               :: harvest
-        real               :: season_gdd
-        real               :: soilcL1
-        real               :: soilcL2
-        real               :: soilcL3
-        real               :: soilcL4
-        !----------------------------------------------------------
-        ! multilevel spatial parameter
-        !----------------------------------------------------------
-        real, pointer      :: shdfac_monthly(:)
-        real, pointer      :: soilcomp(:)
-        !----------------------------------------------------------
-        ! state
-        !----------------------------------------------------------
-        real               :: sfcrunoff
-        real               :: udrrunoff
-        real, pointer      :: smc(:)
-        real, pointer      :: sh2o(:)
-        real, pointer      :: tslb(:)
-        real               :: sneqv
-        real               :: snowh
-        real               :: canwat
-        real               :: acsnom
-        real               :: acsnow
-        integer            :: isnow
-        real               :: tv
-        real               :: tg
-        real               :: canice
-        real               :: canliq
-        real               :: eah
-        real               :: tah
-        real               :: cm
-        real               :: ch
-        real               :: fwet
-        real               :: sneqvo
-        real               :: albold
-        real               :: qsnow
-        real               :: wslake
-        real               :: zwt
-        real               :: wa
-        real               :: wt
-        real, pointer      :: tsno(:)
-        real, pointer      :: zss(:)
-        real, pointer      :: snowice(:)
-        real, pointer      :: snowliq(:)
-        real               :: lfmass
-        real               :: rtmass
-        real               :: stmass
-        real               :: wood
-        real               :: stblcp
-        real               :: fastcp
-        real               :: lai
-        real               :: sai
-        real               :: tauss
-        real               :: grain
-        real               :: gdd
-        integer            :: pgs
-        ! for mmf groundwater
-        real, pointer      :: smoiseq(:)
-        real               :: smcwtd
-        real               :: deeprech
-        real               :: rech
-        real               :: pexp
-        real               :: area
-        real               :: qrf
-        real               :: qspring
-        real               :: qslat
-        real               :: qrfs
-        real               :: qsprings
-        real               :: fdepth
-        real               :: rivercond
-        real               :: riverbed
-        real               :: eqzwt
-        real               :: rechclim
-        real               :: rivermask
-        real               :: nonriver
-        ! for irrigation
-        integer            :: irnumsi
-        integer            :: irnummi
-        integer            :: irnumfi
-        real               :: irfract
-        real               :: sifract
-        real               :: mifract
-        real               :: fifract
-        real               :: irwatsi
-        real               :: irwatmi
-        real               :: irwatfi
-        real               :: ireloss
-        real               :: irrsplh
-        real               :: irsivol
-        real               :: irmivol
-        real               :: irfivol
-        ! for tile drainage
-        real               :: tdfract
-        real               :: qtdrain
-        real               :: qtdrainflx
-        ! for water budget with different soil time step
-        real               :: accssoil
-        real               :: accqinsur
-        real               :: accqseva
-        real, pointer      :: accetrani(:)
-        real               :: accdwater
-        real               :: accprcp
-        real               :: accecan
-        real               :: accetran
-        real               :: accedir
-        ! 2-way coupling parameters
-        real               :: rivsto
-        real               :: fldsto
-        real               :: fldfrc
+  type, public :: noahmp50dec
+     ! forcing
+     real               :: tair
+     real               :: sfctmp    ! for snow DA
+     real               :: psurf
+     real               :: wind_e
+     real               :: wind_n
+     real               :: qair
+     real               :: swdown
+     real               :: lwdown
+     real               :: prcp
+     ! spatial parameter
+     integer            :: vegetype
+     integer            :: soiltype
+     real               :: tbot
+     real               :: planting
+     real               :: harvest
+     real               :: season_gdd
+     real               :: soilcL1
+     real               :: soilcL2
+     real               :: soilcL3
+     real               :: soilcL4
+     ! multilevel spatial parameter
+     real, pointer      :: shdfac_monthly(:)
+     real, pointer      :: soilcomp(:)
+     ! state
+     real               :: sfcrunoff
+     real               :: udrrunoff
+     real, pointer      :: smc(:)
+     real, pointer      :: sh2o(:)
+     real, pointer      :: tslb(:)
+     real               :: sneqv
+     real               :: snowh
+     real               :: canwat
+     real               :: acsnom
+     real               :: acsnow
+     integer            :: isnow
+     real               :: tv
+     real               :: tg
+     real               :: canice
+     real               :: canliq
+     real               :: eah
+     real               :: tah
+     real               :: cm
+     real               :: ch
+     real               :: fwet
+     real               :: sneqvo
+     real               :: albold
+     real               :: qsnow
+     real               :: wslake
+     real               :: zwt
+     real               :: wa
+     real               :: wt
+     real, pointer      :: tsno(:)
+     real, pointer      :: zss(:)
+     real, pointer      :: snowice(:)
+     real, pointer      :: snowliq(:)
+     real               :: lfmass
+     real               :: rtmass
+     real               :: stmass
+     real               :: wood
+     real               :: stblcp
+     real               :: fastcp
+     real               :: lai
+     real               :: sai
+     real               :: tauss
+     real               :: grain
+     real               :: gdd
+     integer            :: pgs
+     ! for mmf groundwater
+     real, pointer      :: smoiseq(:)
+     real               :: smcwtd
+     real               :: deeprech
+     real               :: rech
+     real               :: pexp
+     real               :: area
+     real               :: qrf
+     real               :: qspring
+     real               :: qslat
+     real               :: qrfs
+     real               :: qsprings
+     real               :: fdepth
+     real               :: rivercond
+     real               :: riverbed
+     real               :: eqzwt
+     real               :: rechclim
+     real               :: rivermask
+     real               :: nonriver
+     ! for irrigation
+     integer            :: irnumsi
+     integer            :: irnummi
+     integer            :: irnumfi
+     real               :: irfract
+     real               :: sifract
+     real               :: mifract
+     real               :: fifract
+     real               :: irwatsi
+     real               :: irwatmi
+     real               :: irwatfi
+     real               :: ireloss
+     real               :: irrsplh
+     real               :: irsivol
+     real               :: irmivol
+     real               :: irfivol
+     ! for tile drainage
+     real               :: tdfract
+     real               :: qtdrain
+     real               :: qtdrainflx
+     ! for water budget with different soil time step
+     real               :: accssoil
+     real               :: accqinsur
+     real               :: accqseva
+     real, pointer      :: accetrani(:)
+     real               :: accdwater
+     real               :: accprcp
+     real               :: accecan
+     real               :: accetran
+     real               :: accedir
+     ! 2-way coupling parameters
+     real               :: rivsto
+     real               :: fldsto
+     real               :: fldfrc
+     ! output
+     real               :: tsk
+     real               :: hfx
+     real               :: qfx
+     real               :: lh
+     real               :: grdflx
+     real               :: albedo
+     real               :: snowc
+     real               :: emiss
+     real               :: rs
+     real               :: t2mv
+     real               :: t2mb
+     real               :: q2mv
+     real               :: q2mb
+     real               :: trad
+     real               :: nee
+     real               :: gpp
+     real               :: npp
+     real               :: fveg
+     real               :: runsf
+     real               :: runsb
+     real               :: ecan
+     real               :: edir
+     real               :: etran
+     real               :: rainf
+     real               :: snowf
+     real               :: fsa
+     real               :: fira
+     real               :: apar
+     real               :: psn
+     real               :: sav
+     real               :: sag
+     real               :: rssun
+     real               :: rssha
+     real               :: bgap
+     real               :: wgap
+     real               :: tgb
+     real               :: tgv
+     real               :: chv
+     real               :: chb
+     real               :: shg
+     real               :: shc
+     real               :: shb
+     real               :: evg
+     real               :: evb
+     real               :: ghv
+     real               :: ghb
+     real               :: irg
+     real               :: irc
+     real               :: irb
+     real               :: tr
+     real               :: evc
+     real               :: chleaf
+     real               :: chuc
+     real               :: chv2
+     real               :: chb2
 
-        !-------------------------------------------------------
-        ! output
-        !-------------------------------------------------------
-        real               :: tsk
-!       real               :: fsh
-        real               :: hfx
-        real               :: qfx
-        real               :: lh
-        real               :: grdflx
-        real               :: albedo
-        real               :: snowc
-        real               :: emiss
-        real               :: rs
-        real               :: t2mv
-        real               :: t2mb
-        real               :: q2mv
-        real               :: q2mb
-        real               :: trad
-        real               :: nee
-        real               :: gpp
-        real               :: npp
-        real               :: fveg
-        real               :: runsf
-        real               :: runsb
-        real               :: ecan
-        real               :: edir
-        real               :: etran
-        real               :: rainf
-        real               :: snowf
-        real               :: fsa
-        real               :: fira
-        real               :: apar
-        real               :: psn
-        real               :: sav
-        real               :: sag
-        real               :: rssun
-        real               :: rssha
-        real               :: bgap
-        real               :: wgap
-        real               :: tgb
-        real               :: tgv
-        real               :: chv
-        real               :: chb
-        real               :: shg
-        real               :: shc
-        real               :: shb
-        real               :: evg
-        real               :: evb
-        real               :: ghv
-        real               :: ghb
-        real               :: irg
-        real               :: irc
-        real               :: irb
-        real               :: tr
-        real               :: evc
-        real               :: chleaf
-        real               :: chuc
-        real               :: chv2
-        real               :: chb2
+     !for 557WW
+     real :: tair_agl_min
+     real :: rhmin
 
-        !for 557WW
-        real :: tair_agl_min
-        real :: rhmin
+     type(LisNoahmpParam_type) :: param
 
-        type(LisNoahmpParam_type) :: param
+     ! For WRF-HYDRO
+     real               :: sfcheadrt
+     real               :: infxs1rt
+     real               :: soldrain1rt
 
-        ! For WRF-HYDRO
-	real               :: sfcheadrt
-	real               :: infxs1rt
-	real               :: soldrain1rt
- 
-    end type noahmp50dec
+  end type noahmp50dec
 
 end module NoahMP50_module
