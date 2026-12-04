@@ -5030,6 +5030,7 @@ contains
 #if (defined USE_NETCDF3 || defined USE_NETCDF4)
        status = nf90_inq_varid(ftn,trim(varname),varid)
        call LIS_verify(status,'Error in nf90_inq_varid in LIS_readvar_restart')
+       call check_restart_ntiles(ftn,varid,varname,LIS_rc%glbnpatch_red(n,m))
 
        if(present(dim).and.present(vlevels)) then 
           allocate(gtmp_v(LIS_rc%glbnpatch_red(n,m),vlevels))
@@ -5114,6 +5115,7 @@ contains
 #if (defined USE_NETCDF3 || defined USE_NETCDF4)
        status = nf90_inq_varid(ftn,trim(varname),varid)
        call LIS_verify(status,'Error in nf90_inq_varid in LIS_readvar_restart')
+       call check_restart_ntiles(ftn,varid,varname,glbnpatch_size)
 
        if(present(dim).and.present(vlevels)) then 
           if ( dim > vlevels ) then
@@ -5200,6 +5202,7 @@ contains
 #if (defined USE_NETCDF3 || defined USE_NETCDF4)
        status = nf90_inq_varid(ftn,trim(varname),varid)
        call LIS_verify(status,'Error in nf90_inq_varid in LIS_readvar_restart')
+       call check_restart_ntiles(ftn,varid,varname,LIS_rc%glbntiles_red(n))
 
        if(present(dim).and.present(vlevels)) then 
           allocate(gtmp_v(LIS_rc%glbntiles_red(n),vlevels))
@@ -5280,6 +5283,7 @@ contains
 #if (defined USE_NETCDF3 || defined USE_NETCDF4)
        status = nf90_inq_varid(ftn,trim(varname),varid)
        call LIS_verify(status,'Error in nf90_inq_varid in LIS_readvar_restart')
+       call check_restart_ntiles(ftn,varid,varname,LIS_rc%glbntiles_red(n))
 
        if(present(dim).and.present(vlevels)) then 
           allocate(gtmp_v(LIS_rc%glbntiles_red(n),vlevels))
@@ -9238,5 +9242,44 @@ subroutine LIS_gather_2d_local_to_global(n, lvar, gvar)
    deallocate(gtmp1)
    deallocate(var1)
 end subroutine LIS_gather_2d_local_to_global
+
+!BOP
+!
+! !ROUTINE: check_restart_ntiles
+! \label{check_restart_ntiles}
+!
+! !INTERFACE:
+  subroutine check_restart_ntiles(ftn, varid, varname, nexpected)
+! !ARGUMENTS:
+    integer,          intent(in) :: ftn
+    integer,          intent(in) :: varid
+    character(len=*), intent(in) :: varname
+    integer,          intent(in) :: nexpected
+!
+! !DESCRIPTION:
+!  Stops if the tile (or patch) dimension of restart variable varname, its first
+!  (fastest varying) dimension, does not have the length of this run, nexpected.
+!  The netCDF restart readers read the first nexpected values and assign them to
+!  the tiles in order; a restart written for a different number of tiles (e.g. with
+!  another land mask) would otherwise silently give most tiles the state of another
+!  tile.
+!EOP
+#if (defined USE_NETCDF3 || defined USE_NETCDF4)
+    integer :: status, ndims, nfile
+    integer :: dimids(nf90_max_var_dims)
+
+    status = nf90_inquire_variable(ftn, varid, ndims=ndims, dimids=dimids)
+    call LIS_verify(status,'Error in nf90_inquire_variable in LIS_readvar_restart')
+    status = nf90_inquire_dimension(ftn, dimids(1), len=nfile)
+    call LIS_verify(status,'Error in nf90_inquire_dimension in LIS_readvar_restart')
+    if ( nfile /= nexpected ) then
+       write(LIS_logunit,*) '[ERR] restart variable ', trim(varname), ' has ', nfile, &
+            ' tiles, but this run has ', nexpected
+       write(LIS_logunit,*) '[ERR] the restart file was written for another domain, land mask'
+       write(LIS_logunit,*) '[ERR] or tiling (e.g. a different LIS domain and parameter data file)'
+       call LIS_endrun()
+    endif
+#endif
+  end subroutine check_restart_ntiles
 
 end module LIS_historyMod
