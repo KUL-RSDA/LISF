@@ -85,6 +85,9 @@ module merra2_forcingMod
      ! point the spatial interpolation of this process uses: read_merra2 reads
      ! only this box (see merra2_input_box)
      integer                :: c0, c1, r0, r1
+     ! Union of the boxes of all processes: the box the master process reads and
+     ! broadcasts (see merra2_get_box in read_merra2)
+     integer                :: cg0, cg1, rg0, rg1
      integer, allocatable   :: n111(:)
      integer, allocatable   :: n121(:)
      integer, allocatable   :: n211(:)
@@ -359,7 +362,10 @@ contains
 ! !INTERFACE:
   subroutine merra2_input_box(n)
 ! !USES:
-    use LIS_logMod, only : LIS_logunit
+    use LIS_logMod, only : LIS_logunit, LIS_verify
+#if (defined SPMD)
+    use LIS_mpiMod, only : LIS_mpi_comm, MPI_INTEGER, MPI_MIN, MPI_MAX
+#endif
     implicit none
 ! !ARGUMENTS:
     integer, intent(in) :: n
@@ -371,8 +377,13 @@ contains
 !  instead of the global field, so that each process decompresses only the
 !  chunks it needs. Points outside the box are never used by the interpolation.
 !  A domain that crosses the date line gets the full width of the grid.
+!
+!  Also sets merra2\_struc(n)\%cg0:cg1, rg0:rg1, the union of the boxes of all
+!  processes: the master process reads this box and broadcasts it, so that the
+!  forcing files are read once per run instead of once per process.
 !EOP
-    integer :: nc
+    integer :: nc, ierr
+    integer :: lo(2), hi(2), glo(2), ghi(2)
 
     nc = merra2_struc(n)%ncold
     merra2_struc(n)%c0 = nc + 1
@@ -405,9 +416,28 @@ contains
        merra2_struc(n)%r1 = merra2_struc(n)%nrold
     endif
 
-    write(LIS_logunit,*) '[INFO] MERRA2: reading grid columns ', &
+    lo = (/merra2_struc(n)%c0, merra2_struc(n)%r0/)
+    hi = (/merra2_struc(n)%c1, merra2_struc(n)%r1/)
+#if (defined SPMD)
+    call MPI_Allreduce(lo, glo, 2, MPI_INTEGER, MPI_MIN, LIS_mpi_comm, ierr)
+    call LIS_verify(ierr, 'MPI_Allreduce failed in merra2_input_box')
+    call MPI_Allreduce(hi, ghi, 2, MPI_INTEGER, MPI_MAX, LIS_mpi_comm, ierr)
+    call LIS_verify(ierr, 'MPI_Allreduce failed in merra2_input_box')
+#else
+    glo = lo
+    ghi = hi
+#endif
+    merra2_struc(n)%cg0 = glo(1)
+    merra2_struc(n)%rg0 = glo(2)
+    merra2_struc(n)%cg1 = ghi(1)
+    merra2_struc(n)%rg1 = ghi(2)
+
+    write(LIS_logunit,*) '[INFO] MERRA2: this process interpolates from grid columns ', &
          merra2_struc(n)%c0,'-',merra2_struc(n)%c1,', rows ', &
          merra2_struc(n)%r0,'-',merra2_struc(n)%r1
+    write(LIS_logunit,*) '[INFO] MERRA2: the master process reads grid columns ', &
+         merra2_struc(n)%cg0,'-',merra2_struc(n)%cg1,', rows ', &
+         merra2_struc(n)%rg0,'-',merra2_struc(n)%rg1, ' and broadcasts them'
 
   contains
 
