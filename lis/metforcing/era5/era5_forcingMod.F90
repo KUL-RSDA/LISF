@@ -88,11 +88,18 @@ module era5_forcingMod
      integer      :: mo1,mo2
 
      integer, allocatable :: G2P(:,:)
-     ! Part of the input that this process uses (see era5_input_box): grid
-     ! columns c0:c1 and rows r0:r1, and the land points p0:p1 (indices into the
-     ! npts land points of the forcing files) that lie in that box
+     ! Part of the grid that the interpolation of this process uses (see
+     ! era5_input_box): columns c0:c1, rows r0:r1
      integer                :: c0, c1, r0, r1
-     integer                :: p0, p1
+     ! Union of the boxes of all processes (columns cg0:cg1, rows rg0:rg1) and
+     ! its nbox land points: the master process reads land points pg0:pg1 of the
+     ! forcing files, keeps the nbox points of the union box (boxpts: their
+     ! indices into the npts land points) and broadcasts them; G2B maps a grid
+     ! cell of the union box to its index 1..nbox (0: sea). See era5_input_box.
+     integer                :: cg0, cg1, rg0, rg1
+     integer                :: nbox, pg0, pg1
+     integer, allocatable   :: boxpts(:)
+     integer, allocatable   :: G2B(:,:)
      integer                :: mi
      integer, allocatable   :: n111(:)
      integer, allocatable   :: n121(:)
@@ -405,7 +412,10 @@ contains
 ! !INTERFACE:
   subroutine era5_input_box(n)
 ! !USES:
-    use LIS_logMod, only : LIS_logunit
+    use LIS_logMod, only : LIS_logunit, LIS_verify
+#if (defined SPMD)
+    use LIS_mpiMod, only : LIS_mpi_comm, MPI_INTEGER, MPI_MIN, MPI_MAX
+#endif
     implicit none
 ! !ARGUMENTS:
     integer, intent(in) :: n
@@ -413,14 +423,19 @@ contains
 ! !DESCRIPTION:
 !  Sets era5\_struc(n)\%c0:c1, r0:r1: the smallest box of the ERA5 grid that
 !  holds every input point used by the spatial interpolation weights of this
-!  process (n111..n221, n112..n222, n113), and era5\_struc(n)\%p0:p1: the range
-!  of land points (the npts points stored in the forcing files, mapped to the
-!  grid by G2P) that lie in this box. read\_era5 then reads only land points
-!  p0:p1 instead of all npts, and interp\_era5\_var fills only the box. Points
-!  outside the box are never used by the interpolation. A domain that crosses
-!  the date line gets the full width of the grid.
+!  process (n111..n221, n112..n222, n113); interp\_era5\_var fills only this
+!  box. Points outside the box are never used by the interpolation. A domain
+!  that crosses the date line gets the full width of the grid.
+!
+!  Also sets the union of the boxes of all processes (cg0:cg1, rg0:rg1), its
+!  land points (nbox, boxpts, G2B; the npts points stored in the forcing files
+!  are mapped to the grid by G2P) and the range pg0:pg1 of land points that
+!  holds them: the master process reads this range, keeps the land points of
+!  the union box and broadcasts them (read\_era5), so that the forcing files are
+!  read once per run instead of once per process.
 !EOP
-    integer :: nc
+    integer :: nc, c, r, k, ierr
+    integer :: lo(2), hi(2), glo(2), ghi(2)
 
     nc = era5_struc(n)%ncold
     era5_struc(n)%c0 = nc + 1
@@ -453,26 +468,55 @@ contains
        era5_struc(n)%r1 = era5_struc(n)%nrold
     endif
 
-    ! land points in the box (G2P > 0: index of the land point, else sea)
-    era5_struc(n)%p0 = minval(era5_struc(n)%G2P( &
-         era5_struc(n)%c0:era5_struc(n)%c1, &
-         era5_struc(n)%r0:era5_struc(n)%r1), &
-         mask=era5_struc(n)%G2P(era5_struc(n)%c0:era5_struc(n)%c1, &
-         era5_struc(n)%r0:era5_struc(n)%r1) > 0)
-    era5_struc(n)%p1 = maxval(era5_struc(n)%G2P( &
-         era5_struc(n)%c0:era5_struc(n)%c1, &
-         era5_struc(n)%r0:era5_struc(n)%r1))
-    ! no land point in the box (e.g. a process with only sea): read one point,
-    ! which interp_era5_var does not use
-    if(era5_struc(n)%p1 < 1 .or. era5_struc(n)%p0 > era5_struc(n)%p1) then
-       era5_struc(n)%p0 = 1
-       era5_struc(n)%p1 = 1
-    endif
+    ! union of the boxes of all processes
+    lo = (/era5_struc(n)%c0, era5_struc(n)%r0/)
+    hi = (/era5_struc(n)%c1, era5_struc(n)%r1/)
+#if (defined SPMD)
+    call MPI_Allreduce(lo, glo, 2, MPI_INTEGER, MPI_MIN, LIS_mpi_comm, ierr)
+    call LIS_verify(ierr, 'MPI_Allreduce failed in era5_input_box')
+    call MPI_Allreduce(hi, ghi, 2, MPI_INTEGER, MPI_MAX, LIS_mpi_comm, ierr)
+    call LIS_verify(ierr, 'MPI_Allreduce failed in era5_input_box')
+#else
+    glo = lo
+    ghi = hi
+#endif
+    era5_struc(n)%cg0 = glo(1)
+    era5_struc(n)%rg0 = glo(2)
+    era5_struc(n)%cg1 = ghi(1)
+    era5_struc(n)%rg1 = ghi(2)
 
-    write(LIS_logunit,*) '[INFO] ERA5: using grid columns ', &
+    ! land points of the union box (G2P > 0: index of the land point in the
+    ! files, else sea), numbered 1..nbox (row by row)
+    allocate(era5_struc(n)%G2B(era5_struc(n)%cg0:era5_struc(n)%cg1, &
+         era5_struc(n)%rg0:era5_struc(n)%rg1))
+    era5_struc(n)%nbox = count(era5_struc(n)%G2P( &
+         era5_struc(n)%cg0:era5_struc(n)%cg1, &
+         era5_struc(n)%rg0:era5_struc(n)%rg1) > 0)
+    allocate(era5_struc(n)%boxpts(max(era5_struc(n)%nbox, 1)))
+    era5_struc(n)%boxpts = 1
+    era5_struc(n)%G2B = 0
+    k = 0
+    do r = era5_struc(n)%rg0, era5_struc(n)%rg1
+       do c = era5_struc(n)%cg0, era5_struc(n)%cg1
+          if(era5_struc(n)%G2P(c,r) > 0) then
+             k = k + 1
+             era5_struc(n)%G2B(c,r) = k
+             era5_struc(n)%boxpts(k) = era5_struc(n)%G2P(c,r)
+          endif
+       enddo
+    enddo
+    ! the range of land points the master reads (one point if there is no land)
+    era5_struc(n)%pg0 = minval(era5_struc(n)%boxpts)
+    era5_struc(n)%pg1 = maxval(era5_struc(n)%boxpts)
+
+    write(LIS_logunit,*) '[INFO] ERA5: this process interpolates from grid columns ', &
          era5_struc(n)%c0,'-',era5_struc(n)%c1,', rows ', &
-         era5_struc(n)%r0,'-',era5_struc(n)%r1,'; reading land points ', &
-         era5_struc(n)%p0,'-',era5_struc(n)%p1,' of ',era5_struc(n)%npts
+         era5_struc(n)%r0,'-',era5_struc(n)%r1
+    write(LIS_logunit,*) '[INFO] ERA5: the master process reads land points ', &
+         era5_struc(n)%pg0,'-',era5_struc(n)%pg1,' of ',era5_struc(n)%npts, &
+         ' and broadcasts the ',era5_struc(n)%nbox,' in grid columns ', &
+         era5_struc(n)%cg0,'-',era5_struc(n)%cg1,', rows ', &
+         era5_struc(n)%rg0,'-',era5_struc(n)%rg1
 
   contains
 

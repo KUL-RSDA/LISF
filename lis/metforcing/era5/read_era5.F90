@@ -21,6 +21,9 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
      fname, ferror)
 ! !USES:
   use LIS_coreMod,       only : LIS_rc, LIS_domain, LIS_masterproc
+#if (defined SPMD)
+  use LIS_mpiMod,        only : LIS_mpi_comm, MPI_REAL, MPI_LOGICAL
+#endif
   use LIS_logMod
   use LIS_FORC_AttributesMod
   use LIS_metforcingMod, only : LIS_forc
@@ -90,11 +93,11 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
 !EOP
   
   integer   :: ftn
-  integer   :: tmpId, qId, windId, lwdId,psId,rainfId,snowfID,dirSWId,difSWId
   integer   :: tindex
   logical   :: file_exists
-  integer   :: c,r,t,k,l,iret
-  integer   :: p0,p1,st(2),ct(2)
+  integer   :: c,r,t,k,l
+  integer   :: nb
+  logical   :: found
   integer   :: mo,rec_size
   logical   :: read_lnd
   logical   :: read_flag
@@ -165,21 +168,19 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
         write(LIS_logunit,*)'[INFO] Reading ERA5 file (bookend,', order,' -',trim(fname), ')'
 
         rec_size = days(month)*24 + 1
-        ! only the land points this process uses (see era5_input_box)
-        p0 = era5_struc(n)%p0
-        p1 = era5_struc(n)%p1
-        st = (/p0, 1/)
-        ct = (/p1-p0+1, rec_size/)
+        ! The land points of the union of the boxes of all processes (see
+        ! era5_input_box): the master process opens the file, reads them and
+        ! broadcasts them to the other processes (era5_get_points), so that the
+        ! file is read once per run instead of once per process. Each process
+        ! then interpolates from its own box (interp_era5_var).
+        nb = era5_struc(n)%nbox
 
-        call LIS_verify(nf90_open(path=trim(fname), mode=NF90_NOWRITE, &
+        if(LIS_masterproc) call LIS_verify(nf90_open(path=trim(fname), mode=NF90_NOWRITE, &
              ncid=ftn), 'nf90_open failed in read_era5')
 
-        allocate(ps(p0:p1,rec_size))
+        allocate(ps(nb,rec_size))
         
-        call LIS_verify(nf90_inq_varid(ftn,'PSurf',psId), &
-             'nf90_inq_varid failed for psurf in read_era5')
-        call LIS_verify(nf90_get_var(ftn,psId, ps, start=st, count=ct),&
-             'nf90_get_var failed for ps in read_era5') 
+        call era5_get_points(ftn, 'PSurf', ps)
 
         if(order.eq.1) then 
            do l=1,rec_size
@@ -194,11 +195,8 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
         endif
         deallocate(ps)
 
-        allocate(tair(p0:p1,rec_size))
-        call LIS_verify(nf90_inq_varid(ftn,'Tair',tmpId), &
-             'nf90_inq_varid failed for Tair in read_era5')
-        call LIS_verify(nf90_get_var(ftn,tmpId, tair, start=st, count=ct),&
-             'nf90_get_var failed for tair in read_era5') 
+        allocate(tair(nb,rec_size))
+        call era5_get_points(ftn, 'Tair', tair)
 
         if(order.eq.1) then 
            do l=1,rec_size
@@ -213,11 +211,8 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
         endif
         deallocate(tair)
 
-        allocate(qair(p0:p1,rec_size))
-        call LIS_verify(nf90_inq_varid(ftn,'Qair',qId), &
-             'nf90_inq_varid failed for Qair in read_era5')
-        call LIS_verify(nf90_get_var(ftn,qId, qair, start=st, count=ct),&
-             'nf90_get_var failed for qair in read_era5') 
+        allocate(qair(nb,rec_size))
+        call era5_get_points(ftn, 'Qair', qair)
 
         if(order.eq.1) then 
            do l=1,rec_size
@@ -232,11 +227,8 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
         endif
         deallocate(qair)
 
-        allocate(wind(p0:p1,rec_size))
-        call LIS_verify(nf90_inq_varid(ftn,'Wind',windId), &
-             'nf90_inq_varid failed for Wind in read_era5')
-        call LIS_verify(nf90_get_var(ftn,windId, wind, start=st, count=ct),&
-             'nf90_get_var failed for wind in read_era5') 
+        allocate(wind(nb,rec_size))
+        call era5_get_points(ftn, 'Wind', wind)
         if(order.eq.1) then 
            do l=1,rec_size
               call interp_era5_var(n,findex,month,wind(:,l), .false.,&
@@ -250,18 +242,12 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
         endif
         deallocate(wind)
         
-        allocate(rainf(p0:p1,rec_size))
-        allocate(snowf(p0:p1,rec_size))
-        call LIS_verify(nf90_inq_varid(ftn,'Rainf',rainfId), &
-             'nf90_inq_varid failed for Rainf in read_era5')
-        call LIS_verify(nf90_get_var(ftn,rainfId, rainf, start=st, count=ct),&
-             'nf90_get_var failed for rainf in read_era5') 
-        call LIS_verify(nf90_inq_varid(ftn,'Snowf',snowfId), &
-             'nf90_inq_varid failed for Snowf in read_era5')
-        call LIS_verify(nf90_get_var(ftn,snowfId, snowf, start=st, count=ct),&
-             'nf90_get_var failed for snowf in read_era5') 
+        allocate(rainf(nb,rec_size))
+        allocate(snowf(nb,rec_size))
+        call era5_get_points(ftn, 'Rainf', rainf)
+        call era5_get_points(ftn, 'Snowf', snowf)
 
-        do t=p0,p1
+        do t=1,nb
            do l=1,rec_size
               if(rainf(t,l).ne.LIS_rc%udef.and.&
                    snowf(t,l).ne.LIS_rc%udef) then 
@@ -285,23 +271,15 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
         endif
         deallocate(rainf)
 
-        allocate(difSW(p0:p1,rec_size))
-        allocate(swd(p0:p1,rec_size))
+        allocate(difSW(nb,rec_size))
+        allocate(swd(nb,rec_size))
 
-        call LIS_verify(nf90_inq_varid(ftn,'DIR_SWdown',dirSWId), &
-             'nf90_inq_varid failed for DIR_SWdown in read_era5')
-        call LIS_verify(nf90_get_var(ftn,dirSWId, swd, start=st, count=ct),&
-             'nf90_get_var failed for dirSW in read_era5') 
-        iret = nf90_inq_varid(ftn,'SCA_SWdown',difSWId)
+        call era5_get_points(ftn, 'DIR_SWdown', swd)
         ! without a diffuse field: SWdown = direct only
-        if(iret.ne.0) then 
-           difsw = 0 
-        else
-           call LIS_verify(nf90_get_var(ftn,difSWId, difsw, start=st, count=ct),&
-                'nf90_get_var failed for difSW in read_era5') 
-        endif
+        call era5_get_points(ftn, 'SCA_SWdown', difsw, found)
+        if(.not.found) difsw = 0
 
-        do t=p0,p1
+        do t=1,nb
            do l=1,rec_size
               if(swd(t,l).ne.LIS_rc%udef.and.&
                    difsw(t,l).ne.LIS_rc%udef) then 
@@ -326,11 +304,8 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
         endif
         deallocate(swd)
 
-        allocate(lwd(p0:p1,rec_size))
-        call LIS_verify(nf90_inq_varid(ftn,'LWdown',lwdId), &
-             'nf90_inq_varid failed for LWdown in read_era5')
-        call LIS_verify(nf90_get_var(ftn,lwdId, lwd, start=st, count=ct),&
-             'nf90_get_var failed for lwd in read_era5')
+        allocate(lwd(nb,rec_size))
+        call era5_get_points(ftn, 'LWdown', lwd)
 
         if(order.eq.1) then 
            do l=1,rec_size
@@ -345,7 +320,7 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
         endif
         deallocate(lwd)
         
-        call LIS_verify(nf90_close(ftn), &
+        if(LIS_masterproc) call LIS_verify(nf90_close(ftn), &
              'failed to close file in read_era5')
                 
      else
@@ -377,6 +352,58 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
 
 #endif
 
+contains
+
+  ! Reads variable vname (land points x hours) of the open file ftn on the
+  ! master process: land points pg0:pg1, of which it keeps the nbox points of
+  ! the union box (boxpts), and broadcasts them to all processes into fld
+  ! (nbox x rec_size). With found present, a missing variable is not an error:
+  ! found is then .false. on all processes and fld is not changed. Every
+  ! process must call it in the same order: all processes read the same files
+  ! at the same time steps, and which variables are read does not depend on
+  ! the process.
+  subroutine era5_get_points(ftn, vname, fld, found)
+    integer, intent(in)            :: ftn
+    character(len=*), intent(in)   :: vname
+    real, intent(inout)            :: fld(:,:)
+    logical, intent(out), optional :: found
+#if (defined USE_NETCDF4)
+    real, allocatable :: buf(:,:)
+    integer :: varid, iret, ierr, k, pg0, pg1
+    logical :: exists
+
+    pg0 = era5_struc(n)%pg0
+    pg1 = era5_struc(n)%pg1
+    exists = .true.
+    if(LIS_masterproc) then
+       iret = nf90_inq_varid(ftn, vname, varid)
+       exists = (iret == nf90_noerr)
+       if(.not.exists .and. .not.present(found)) then
+          call LIS_verify(iret, 'nf90_inq_varid failed for '//vname//' in read_era5')
+       endif
+       if(exists) then
+          allocate(buf(pg0:pg1, size(fld,2)))
+          call LIS_verify(nf90_get_var(ftn, varid, buf, start=(/pg0, 1/), &
+               count=(/pg1-pg0+1, size(fld,2)/)), &
+               'nf90_get_var failed for '//vname//' in read_era5')
+          do k = 1, era5_struc(n)%nbox
+             fld(k,:) = buf(era5_struc(n)%boxpts(k),:)
+          enddo
+          deallocate(buf)
+       endif
+    endif
+#if (defined SPMD)
+    if(present(found)) then
+       call MPI_Bcast(exists, 1, MPI_LOGICAL, 0, LIS_mpi_comm, ierr)
+    endif
+    if(exists) then
+       call MPI_Bcast(fld, size(fld), MPI_REAL, 0, LIS_mpi_comm, ierr)
+    endif
+#endif
+    if(present(found)) found = exists
+#endif
+  end subroutine era5_get_points
+
 end subroutine read_era5
 
 
@@ -403,7 +430,7 @@ subroutine interp_era5_var(n,findex, month, input_var, &
   integer, intent(in)    :: n
   integer, intent(in)    :: findex
   integer, intent(in)    :: month
-  real,    intent(in)    :: input_var(era5_struc(n)%p0:era5_struc(n)%p1)
+  real,    intent(in)    :: input_var(era5_struc(n)%nbox)
   real,    intent(out)   :: output_var(LIS_rc%lnc(n)*LIS_rc%lnr(n))
   logical, intent(in)    :: pcp_flag
 
@@ -431,16 +458,17 @@ subroutine interp_era5_var(n,findex, month, input_var, &
 ! Apply corrections
 !-----------------------------------------------------------------------  
      
-  ! Only the box of the grid that the interpolation uses (see
-  ! era5_input_box): the input holds only land points p0:p1, which are all the
-  ! land points in that box. The rest of the grid is never used.
+  ! Only the box of the grid that the interpolation of this process uses (see
+  ! era5_input_box), which lies inside the union of the boxes of all
+  ! processes: the input holds the land points of that union box (numbered by
+  ! G2B). The rest of the grid is never used.
   f  = LIS_rc%udef
   lb = .false.
   do r=era5_struc(n)%r0,era5_struc(n)%r1
      do c=era5_struc(n)%c0,era5_struc(n)%c1
         k= c+(r-1)*era5_struc(n)%ncold
-        if(era5_struc(n)%g2p(c,r).gt.0) then 
-           f(k) = input_var(era5_struc(n)%g2p(c,r))
+        if(era5_struc(n)%G2B(c,r).gt.0) then 
+           f(k) = input_var(era5_struc(n)%G2B(c,r))
            lb(k) = .true.
         else
            f(k) = LIS_rc%udef
