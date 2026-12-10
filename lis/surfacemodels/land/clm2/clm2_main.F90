@@ -37,7 +37,9 @@ subroutine clm2_main (n)
   use LIS_histDataMod
   use LIS_constantsMod,  only : LIS_CONST_RHOFW
 
+  use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
   implicit none
+  logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS: 
   integer, intent(in) :: n 
 !
@@ -154,7 +156,9 @@ subroutine clm2_main (n)
 ! ----------------------------------------------------------------------
 ! LOOP 1
 ! ----------------------------------------------------------------------
+  do_costmap = LIS_costmap_on()
   do k = 1, LIS_rc%npatch(n,LIS_rc%lsm_index)    ! begin 1st loop over patches
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, k)
      clm2_struc(n)%clm(k)%forc_t = clm2_struc(n)%clm(k)%forc_t/&
           clm2_struc(n)%forc_count
      clm2_struc(n)%clm(k)%forc_q  = clm2_struc(n)%clm(k)%forc_q/&
@@ -256,12 +260,15 @@ subroutine clm2_main (n)
         call Biogeophysics2(clm2_struc(n)%clm(k),cgrnd,cgrndl,cgrnds,tg,emg,htvp, dlrad,ulrad,tssbef)
      endif
   end do     
+  if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
 
 ! ----------------------------------------------------------------------
 ! LOOP 2
 ! ----------------------------------------------------------------------
 
+  do_costmap = LIS_costmap_on()
   do k = 1, LIS_rc%npatch(n,LIS_rc%lsm_index)   ! begin 2nd loop over patches
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, k)
 ! Vertical (column) soil and surface hydrology
 !
      if (.not. clm2_struc(n)%clm(k)%lakpoi) call Hydrology2 (clm2_struc(n)%clm(k))
@@ -284,11 +291,14 @@ subroutine clm2_main (n)
 !
      call BalanceCheck (clm2_struc(n)%clm(k))
   end do    
+  if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
 
 ! ----------------------------------------------------------------------
 ! Write global average diagnostics to standard output
 ! ----------------------------------------------------------------------
+  do_costmap = LIS_costmap_on()
   do k=1, LIS_rc%npatch(n,LIS_rc%lsm_index)
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, k)
      call LIS_diagnoseSurfaceOutputVar(n, k,LIS_MOC_SWNET,&
           value=clm2_struc(n)%clm(k)%fsa,&
           vlevel=1,unit="W m-2", direction="DN",&
@@ -509,6 +519,7 @@ subroutine clm2_main (n)
           value=clm2_struc(n)%clm(k)%acond,&
           vlevel=1,unit="m s-1",direction="-",surface_type=LIS_rc%lsm_index)
   enddo
+  if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
   clm2_struc(n)%count=clm2_struc(n)%count+1
   soilmtc = 0.0
 

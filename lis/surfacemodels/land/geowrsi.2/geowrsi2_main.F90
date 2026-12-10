@@ -58,7 +58,9 @@ subroutine geowrsi2_main(n)
 
   use fbil_module, only : CInt2, CInt4
 
+  use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
   implicit none
+  logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS: 
   integer, intent(in) :: n
 !
@@ -127,7 +129,9 @@ subroutine geowrsi2_main(n)
 
 !!! BEGIN MAIN WRSI PHYSICS RUN LOOP !!!
 
+  do_costmap = LIS_costmap_on()
   do t = 1, LIS_rc%npatch(n,LIS_rc%lsm_index)
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
 
      geowrsi2_struc(n)%wrsi(t)%PPT = CInt2(real(geowrsi2_struc(n)%wrsi(t)%ACC_PPT, 8))
      geowrsi2_struc(n)%wrsi(t)%PET = CInt2(real(geowrsi2_struc(n)%wrsi(t)%ACC_PET, 8))
@@ -507,13 +511,16 @@ subroutine geowrsi2_main(n)
      endif
 
   end do  ! end tile loop
+  if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
 
 !!! END MAIN WRSI PHYSICS RUN LOOP !!!
 
 
 !!! WRSI MAIN MODEL VARIABLE OUTPUT DIAGNOSIS !!!
 
+   do_costmap = LIS_costmap_on()
    do t = 1, LIS_rc%npatch(n,LIS_rc%lsm_index)
+      if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
       geowrsi2Pt => geowrsi2_struc(n)%wrsi(t)
 
    ! LIS standard output:
@@ -641,6 +648,7 @@ subroutine geowrsi2_main(n)
           surface_type=LIS_rc%lsm_index)
 
    end do  ! end tile loop
+   if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
 
 
 ! -------------------------------------

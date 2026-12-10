@@ -30,7 +30,9 @@ subroutine noahmpglacier3911_main(n)
   use module_sf_noahmpglacier3911, only : calc_declin
   use module_sf_noahmp_glacier
   
+  use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
   implicit none
+  logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS:
   integer, intent(in)  :: n
   integer              :: t
@@ -116,7 +118,9 @@ subroutine noahmpglacier3911_main(n)
 
   if (alarmCheck) Then
 
+     do_costmap = LIS_costmap_on()
      do t = 1, LIS_rc%npatch(n, LIS_rc%glacier_index)
+        if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%glacier_index, t)
         dt = LIS_rc%ts
         row = LIS_surface(n, LIS_rc%glacier_index)%tile(t)%row
         col = LIS_surface(n, LIS_rc%glacier_index)%tile(t)%col
@@ -553,6 +557,7 @@ subroutine noahmpglacier3911_main(n)
              vlevel=1, unit="m s-1", direction="-", &
              surface_type = LIS_rc%glacier_index)
      end do
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%glacier_index, 0)
   endif
 end subroutine noahmpglacier3911_main
 

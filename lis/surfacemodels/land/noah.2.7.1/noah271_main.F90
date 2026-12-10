@@ -36,7 +36,9 @@ subroutine noah271_main(n)
   use noah271_lsmMod 
   use LIS_tbotAdjustMod, only: LIS_tbotTimeUtil,LIS_updateTbot
 
+  use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
   implicit none
+  logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS: 
   integer, intent(in)  :: n
 !
@@ -232,7 +234,9 @@ subroutine noah271_main(n)
   if(alarmCheck) then 
      ! Get Julian day of year
      call LIS_tbotTimeUtil(julian_in,yr)
+     do_costmap = LIS_costmap_on()
      do t = 1,LIS_rc%npatch(n,LIS_rc%lsm_index)
+        if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
 !        dt = LIS_rc%ts       
         dt = noah271_struc(n)%ts
 
@@ -1489,6 +1493,7 @@ subroutine noah271_main(n)
 
 
      enddo
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
      noah271_struc(n)%forc_count = 0 
      
   endif

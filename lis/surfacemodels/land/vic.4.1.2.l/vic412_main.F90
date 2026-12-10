@@ -25,7 +25,9 @@ subroutine vic412_main(n)
   use LIS_histDataMod
   use vic412_lsmMod
 
+  use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
   implicit none
+  logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS: 
   integer, intent(in)  :: n
 !
@@ -52,7 +54,9 @@ subroutine vic412_main(n)
    if ( alarmCheck ) then 
       ts = vic412_struc(n)%tscount
       nest = n
+      do_costmap = LIS_costmap_on()
       do t = 1, LIS_rc%npatch(n,LIS_rc%lsm_index)
+         if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
          ! retrieve landuse type  Shugong Wang 05/07/2012
          if (vt_scheme == 1) then ! LIS-based tiling
              vegclass = LIS_domain(n)%tile(t)%vegt
@@ -115,6 +119,7 @@ subroutine vic412_main(n)
                          LIS_MOC_WATERTABLED)
 
       enddo
+      if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
       vic412_struc(n)%tscount = vic412_struc(n)%tscount + 1
    endif
 end subroutine vic412_main

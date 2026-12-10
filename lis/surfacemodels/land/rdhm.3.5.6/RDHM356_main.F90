@@ -31,7 +31,9 @@ subroutine RDHM356_main(n)
     use RDHM356_lsmMod
    !use other modules
   
+    use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
     implicit none
+    logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS:
     integer, intent(in)  :: n
     integer              :: t
@@ -218,7 +220,9 @@ subroutine RDHM356_main(n)
     ! check RDHM356 alarm. If alarm is ring, run model. 
     alarmCheck = LIS_isAlarmRinging(LIS_rc, "RDHM356 model alarm")
     if (alarmCheck) Then
+        do_costmap = LIS_costmap_on()
         do t = 1, LIS_rc%npatch(n, LIS_rc%lsm_index)
+           if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
             dt = LIS_rc%ts
             row = LIS_surface(n, LIS_rc%lsm_index)%tile(t)%row
             col = LIS_surface(n, LIS_rc%lsm_index)%tile(t)%col
@@ -936,6 +940,7 @@ subroutine RDHM356_main(n)
             RDHM356_struc(n)%rdhm356(t)%Swdown = 0.0
             RDHM356_struc(n)%rdhm356(t)%Lwdown = 0.0
         enddo ! end of tile (t) loop
+        if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
         ! reset forcing counter to be zero
         RDHM356_struc(n)%forc_count = 0 
     endif ! end of alarmCheck loop 

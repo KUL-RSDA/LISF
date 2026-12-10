@@ -29,7 +29,9 @@ subroutine hyssib_main(n)
   use hyssib_lsmMod  ! HY-SSiB tile variables
   use hyssibalb_module
 
+  use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
   implicit none
+  logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS: 
   integer, intent(in)  :: n
 ! !DESCRIPTION:
@@ -237,7 +239,9 @@ subroutine hyssib_main(n)
   if(alarmCheck) then 
      
 !=== Convert LIS Timestep varname to HY-SSiB timestep varname (DT) (sec)
+     do_costmap = LIS_costmap_on()
      do t = 1,LIS_rc%npatch(n,LIS_rc%lsm_index)
+        if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
 !        dtt = LIS_rc%ts
         dtt = LIS_rc%nts(n) ! EMK
         
@@ -804,6 +808,7 @@ subroutine hyssib_main(n)
         hyssib_struc(n)%hyssib(t)%rainf_in = 0 
         hyssib_struc(n)%hyssib(t)%rainf_cp = 0 
       enddo
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
 !>>> end of hyssib_main <<<<<<<<
       hyssib_struc(n)%forc_count = 0 
    endif

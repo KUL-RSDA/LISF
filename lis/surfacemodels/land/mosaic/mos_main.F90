@@ -63,7 +63,9 @@ subroutine mos_main(n)
   use mos_lsmMod     
   use sibalb_module  
 
+  use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
   implicit none
+  logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS: 
   integer, intent(in) :: n 
 !
@@ -381,7 +383,9 @@ subroutine mos_main(n)
 
   alarmCheck = LIS_isAlarmRinging(LIS_rc, "Mosaic model alarm "//trim(fnest))
   if(alarmCheck) then 
+     do_costmap = LIS_costmap_on()
      do m = 1, LIS_rc%npatch(n,LIS_rc%lsm_index)
+        if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, m)
 
         !  RESET was originially used to read data from ETA files
         !  since the LDAS Subdriver has its own restart files
@@ -948,6 +952,7 @@ subroutine mos_main(n)
         mos_struc(n)%mos(m)%obsz = 0 
 
      enddo
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
      mos_struc(n)%count = mos_struc(n)%count + 1
      mos_struc(n)%forc_count = 0 
   end if

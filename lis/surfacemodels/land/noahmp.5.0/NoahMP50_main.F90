@@ -30,7 +30,9 @@ subroutine NoahMP50_main(n)
   use NoahmpIOVarType
     use MicroTopoCorrectionMod, only : CalcSurfaceWaterStorage_mm ! added by M. Bechtold, (2026)
 
+  use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
   implicit none
+  logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS:
   integer, intent(in)  :: n
   integer              :: t
@@ -75,7 +77,9 @@ subroutine NoahMP50_main(n)
   alarmCheck = LIS_isAlarmRinging(LIS_rc, "NoahMP50 model alarm "//trim(fnest))
 
   if (alarmCheck) Then
+     do_costmap = LIS_costmap_on()
      do t = 1, LIS_rc%npatch(n, LIS_rc%lsm_index)
+        if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
         dt  = LIS_rc%ts
         row = LIS_surface(n, LIS_rc%lsm_index)%tile(t)%row
         col = LIS_surface(n, LIS_rc%lsm_index)%tile(t)%col
@@ -1398,6 +1402,7 @@ subroutine NoahMP50_main(n)
         NoahMP50_struc(n)%noahmp50(t)%prcp   = 0.0
 
      enddo ! end of tile (t) loop
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
      ! reset forcing counter to be zero
      NoahMP50_struc(n)%forc_count = 0
 

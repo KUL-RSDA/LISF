@@ -43,7 +43,9 @@ subroutine noah36_main(n)
   use noah36_lsmMod
   use LIS_tbotAdjustMod, only: LIS_tbotTimeUtil,LIS_updateTbot
 
+  use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
   implicit none
+  logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS: 
   integer, intent(in)  :: n
 
@@ -252,7 +254,9 @@ subroutine noah36_main(n)
 !$OMP PARALLEL DEFAULT(SHARED) PRIVATE(ffrozp,dt,zlvl,zlvl_wind,sfctmp,q2,sfcprs,prcp,uwind,vwind,cpcp,soldn,q2sat,lwdn,sfcspd,esat,nsoil,sldpth,ice,isurban,solnet,local,solardirect,prcprain,cosz,th2,th2v,t1v,t2v,dqsdt2,slope,shdfac,shdmin,shdmax,tbot,evp,eta,eta_kinematic,shtflx,fdown,ec,edir,et,smav,ett,esnow,drip,dew,beta,etp,gflx,flx1,flx2,flx3,snomlt,sncovr,runoff3,rc,pc,rcs,rct,rcq,rcsoil,soilw,soilm,tsoil,snoalb,soilrz,soilrzmax,rdlai2d,usemonalb,ribb,ptu,ustar,soiltyp,llanduse,lsoil,frzk,frzfact,t2diag,q2diag,rho,i,k,soilhtc,soilmtc,startht,startsm,startswe,startint,sfctsno,e2sat,q2sati,ch,cm,row,col,WRSI_TimeStep,WR_TimeStep,AET_TimeStep)
 
 !$OMP DO
+     do_costmap = LIS_costmap_on()
      do t = 1,LIS_rc%npatch(n,LIS_rc%lsm_index)
+        if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
 
         dt = LIS_rc%nts(n) ! EMK
         sfctmp = noah36_struc(n)%noah(t)%tair/noah36_struc(n)%forc_count
@@ -1512,6 +1516,7 @@ subroutine noah36_main(n)
         endif
         
      enddo
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
 !$OMP END DO
 !$OMP END PARALLEL 
      noah36_struc(n)%forc_count = 0 

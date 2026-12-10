@@ -37,7 +37,9 @@ subroutine NoahMP401_main(n)
     use LIS_FORC_AttributesMod
     use NoahMP401_lsmMod
 
+    use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
     implicit none
+    logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS:
     integer, intent(in)  :: n
     integer              :: t
@@ -284,7 +286,9 @@ subroutine NoahMP401_main(n)
     alarmCheck = LIS_isAlarmRinging(LIS_rc, "NoahMP401 model alarm "//trim(fnest))
 
     if (alarmCheck) Then
+        do_costmap = LIS_costmap_on()
         do t = 1, LIS_rc%npatch(n, LIS_rc%lsm_index)
+           if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
             dt = LIS_rc%ts
             row = LIS_surface(n, LIS_rc%lsm_index)%tile(t)%row
             col = LIS_surface(n, LIS_rc%lsm_index)%tile(t)%col
@@ -1463,6 +1467,7 @@ subroutine NoahMP401_main(n)
             NOAHMP401_struc(n)%noahmp401(t)%prcp = 0.0
 
         enddo ! end of tile (t) loop
+        if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
         ! reset forcing counter to be zero
         NOAHMP401_struc(n)%forc_count = 0
 

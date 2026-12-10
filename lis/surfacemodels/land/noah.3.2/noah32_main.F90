@@ -39,7 +39,9 @@ subroutine noah32_main(n)
   use noah32_lsmMod
   use LIS_tbotAdjustMod, only: LIS_tbotTimeUtil,LIS_updateTbot
 
+  use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
   implicit none
+  logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS: 
   integer, intent(in)  :: n
 
@@ -202,7 +204,9 @@ subroutine noah32_main(n)
         if (trim(LIS_rc%metforc(i)).eq."Bondville") Bondvillecheck = .true.
      enddo
 
+     do_costmap = LIS_costmap_on()
      do t = 1,LIS_rc%npatch(n,LIS_rc%lsm_index)
+        if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
 !        dt = LIS_rc%ts
         dt = LIS_rc%nts(n) ! EMK
 
@@ -1282,6 +1286,7 @@ subroutine noah32_main(n)
            noah32_struc(n)%noah(t)%ch = 0 
         endif
      enddo
+     if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
      noah32_struc(n)%forc_count = 0 
   endif
 

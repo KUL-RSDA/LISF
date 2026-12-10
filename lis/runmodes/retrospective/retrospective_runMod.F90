@@ -254,6 +254,7 @@ contains
     use LIS_metforcingMod,   only : LIS_metforcing_finalize
     use LIS_RTMMod,          only : LIS_RTM_finalize
     use LIS_appMod,          only : LIS_appModel_finalize ! SY
+    use LIS_costMapMod,      only : LIS_costmap_write
 
 ! !DESCRIPTION:
 ! 
@@ -276,6 +277,7 @@ contains
 !
 !EOP
 
+    call LIS_costmap_write()   ! before lis_finalize, which ends MPI
     call lis_finalize()
     call LIS_surfaceModel_finalize()
     call LIS_param_finalize()

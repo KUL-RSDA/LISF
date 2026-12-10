@@ -31,7 +31,9 @@ subroutine AWRAL600_main(n)
     use AWRAL600_lsmMod
    !use other modules
   
+    use LIS_costMapMod, only : LIS_costmap_on, LIS_costmap_lap
     implicit none
+    logical :: do_costmap   ! time the tiles for the cost map
 ! !ARGUMENTS:
     integer, intent(in)  :: n
     integer              :: t
@@ -158,7 +160,9 @@ subroutine AWRAL600_main(n)
     ! check AWRAL600 alarm. If alarm is ring, run model. 
     alarmCheck = LIS_isAlarmRinging(LIS_rc, "AWRAL600 model alarm")
     if (alarmCheck) Then
+        do_costmap = LIS_costmap_on()
         do t = 1, LIS_rc%npatch(n, LIS_rc%lsm_index)
+           if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, t)
             dt = LIS_rc%ts
             row = LIS_surface(n, LIS_rc%lsm_index)%tile(t)%row
             col = LIS_surface(n, LIS_rc%lsm_index)%tile(t)%col
@@ -474,6 +478,7 @@ subroutine AWRAL600_main(n)
             AWRAL600_struc(n)%awral600(t)%Wind_E = 0.0
             AWRAL600_struc(n)%awral600(t)%Swdirect = 0.0
         enddo ! end of tile (t) loop
+        if ( do_costmap ) call LIS_costmap_lap(n, LIS_rc%lsm_index, 0)
         ! reset forcing counter to be zero
         AWRAL600_struc(n)%forc_count = 0 
     endif ! end of alarmCheck loop 

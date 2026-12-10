@@ -127,6 +127,12 @@ module LIS_PRIV_rcMod
 !   Logical flag indicating whether to decompose the running domain based
 !   on the number of processes (.true.) or to decompose based on a specified
 !   layout (.false.)
+!  \item[decomp\_costmap\_in]
+!   Cost map file (LIS\_costMapMod) used as cell weights in the decomposition
+!   by processes ("none": every land cell weighs the same)
+!  \item[decomp\_costmap\_out]
+!   File to which the cost map measured in this run is written ("none": not
+!   measured)
 !  \item[npesx]
 !   Number of processors in the East-West dimensions for processor layout
 !  \item[npesy]
@@ -730,6 +736,8 @@ module LIS_PRIV_rcMod
      real                   :: aspect_minp    
 
      logical                :: decompose_by_processes
+     character(len=LIS_CONST_PATH_LEN) :: decomp_costmap_in
+     character(len=LIS_CONST_PATH_LEN) :: decomp_costmap_out
      integer                :: npesx
      integer                :: npesy
      integer                :: halox

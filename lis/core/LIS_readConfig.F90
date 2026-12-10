@@ -675,6 +675,14 @@ subroutine LIS_readConfig()
      LIS_rc%npesx = 0
      LIS_rc%npesy = 0
   endif
+  ! Optional cost maps (LIS_costMapMod): the decomposition by processes
+  ! balances the cost read from the first file instead of the number of land
+  ! cells (a missing file only gives a warning); the cost measured in this
+  ! run is written to the second. Both can be the same file.
+  call ESMF_ConfigGetAttribute(LIS_config,LIS_rc%decomp_costmap_in,&
+       label="Decomposition cost map file:",default="none",rc=rc)
+  call ESMF_ConfigGetAttribute(LIS_config,LIS_rc%decomp_costmap_out,&
+       label="Decomposition cost map output file:",default="none",rc=rc)
   call ESMF_ConfigGetAttribute(LIS_config,LIS_rc%halox,&
        label="Halo size along x:",rc=rc)
   call LIS_verify(rc,'Halo size along x: not defined')

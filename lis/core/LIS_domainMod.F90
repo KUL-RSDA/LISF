@@ -3322,6 +3322,12 @@ subroutine decompose_npes(n, gnc, gnr, ips, ipe, jps, jpe)
    integer :: f1, f2
    integer :: Pc, Pr, firstP, secondP, first_size, second_size, pe
    integer :: LP, T, gross_target, i, j, l1, l2
+   integer :: cnid, costid, ndims, dimids(2), dlen(2), nland, nmissing
+   real(8) :: cmean, scale
+   character(len=200) :: msg
+   integer, allocatable, dimension(:,:) :: wmap
+   real, allocatable, dimension(:,:)    :: rmap
+   real(8), allocatable, dimension(:,:) :: cost
    logical :: columnwise
    !integer :: ncId, nrId, nc, nr
    integer, allocatable, dimension(:) :: lcount, s_array, e_array
@@ -3399,6 +3405,92 @@ subroutine decompose_npes(n, gnc, gnr, ips, ipe, jps, jpe)
 
       write(LIS_logunit,*) '[INFO] producing a ', Pc, ' by ', Pr, ' layout'
 
+      ! Weight of each grid cell in the decomposition (wmap): 0 for water, 1 for
+      ! land, so that the cuts balance the number of land cells; or, with
+      ! "Decomposition cost map file:", the measured cost of each land cell
+      ! (LIS_costMapMod), scaled to integers that add up to about 1e9.
+      allocate(wmap(gnc,gnr))
+      allocate(rmap(gnc,gnr))
+      ios = nf90_get_var(nid, landmaskid, rmap, start=(/1,1/), &
+                         count=(/gnc,gnr/))
+      call LIS_verify(ios,'Error in nf90_get_var (LANDMASK) in decompose_npes')
+      where ( rmap > 0 )
+         wmap = 1
+      elsewhere
+         wmap = 0
+      endwhere
+      deallocate(rmap)
+      ! A cost map only changes which process computes which cells, never the
+      ! results: if it is missing or unusable, warn and count land cells. So
+      ! input and output can be the same file (the first run of a chain writes
+      ! it, each later run reads the previous run's map).
+      if ( trim(LIS_rc%decomp_costmap_in) /= "none" ) then
+         msg = ''
+         inquire(file=trim(LIS_rc%decomp_costmap_in), exist=file_exists)
+         if ( .not. file_exists ) then
+            msg = 'not found'
+         else
+            ios = nf90_open(path=trim(LIS_rc%decomp_costmap_in), &
+                            mode=NF90_NOWRITE, ncid=cnid)
+            if ( ios /= NF90_NOERR ) then
+               msg = 'cannot be opened'
+            else
+               if ( nf90_inq_varid(cnid, 'COST', costid) /= NF90_NOERR ) then
+                  msg = 'has no variable COST'
+               elseif ( nf90_inquire_variable(cnid, costid, ndims=ndims) &
+                        /= NF90_NOERR ) then
+                  msg = 'COST cannot be read'
+               elseif ( ndims /= 2 ) then
+                  msg = 'COST is not 2-dimensional'
+               else
+                  ios = nf90_inquire_variable(cnid, costid, dimids=dimids)
+                  ios = nf90_inquire_dimension(cnid, dimids(1), len=dlen(1))
+                  ios = nf90_inquire_dimension(cnid, dimids(2), len=dlen(2))
+                  if ( dlen(1) /= gnc .or. dlen(2) /= gnr ) then
+                     write(msg,'(a,i0,a,i0,a,i0,a,i0)') 'is ', dlen(1), ' x ', &
+                        dlen(2), ', the domain ', gnc, ' x ', gnr
+                  else
+                     allocate(cost(gnc,gnr))
+                     if ( nf90_get_var(cnid, costid, cost) /= NF90_NOERR ) then
+                        msg = 'COST cannot be read'
+                        deallocate(cost)
+                     endif
+                  endif
+               endif
+               ios = nf90_close(cnid)
+            endif
+         endif
+         if ( msg == '' ) then
+            nland = count(wmap > 0)
+            nmissing = count(wmap > 0 .and. .not. (cost > 0))
+            if ( nmissing == nland ) then
+               msg = 'has no cost on land'
+               deallocate(cost)
+            endif
+         endif
+         if ( msg /= '' ) then
+            write(LIS_logunit,'(a,a,a,a)') ' [WARN] cost map ', &
+               trim(LIS_rc%decomp_costmap_in), ' ', trim(msg)
+            write(LIS_logunit,'(a)') ' [WARN]   the processes get about '// &
+               'the same number of land cells instead'
+         else
+            ! land cells without a cost (none expected) get the mean cost
+            cmean = sum(cost, mask = wmap > 0 .and. cost > 0) / &
+                    (nland - nmissing)
+            where ( wmap > 0 .and. .not. (cost > 0) ) cost = cmean
+            scale = 1.0d9 / (cmean * nland)
+            where ( wmap > 0 ) wmap = max(1, nint(cost * scale))
+            write(LIS_logunit,'(a,a)') ' [INFO] decomposition by cost map ', &
+               trim(LIS_rc%decomp_costmap_in)
+            write(LIS_logunit,'(a,f0.2,a,f0.2,a,i0)') &
+               ' [INFO]   land cell cost / mean: ', &
+               minval(cost, mask = wmap > 0) / cmean, ' to ', &
+               maxval(cost, mask = wmap > 0) / cmean, &
+               '; land cells without cost: ', nmissing
+            deallocate(cost)
+         endif
+      endif
+
       ! Count global number of land-based grid-cells
       allocate(lcount(first_size))
       do i = 1, first_size
@@ -3407,7 +3499,7 @@ subroutine decompose_npes(n, gnc, gnr, ips, ipe, jps, jpe)
          else
             call set_count_indicies(c=1, r=i)
          endif
-         lcount(i) = count_mask(nid, landmaskid, sc, ec, sr, er)
+         lcount(i) = sum(wmap(sc:ec, sr:er))
       enddo
       LP = sum(lcount)
       T = nint(real(LP) / real(LIS_npes))
@@ -3453,7 +3545,7 @@ subroutine decompose_npes(n, gnc, gnr, ips, ipe, jps, jpe)
             else
                call set_count_indicies(c=l1, r=i)
             endif
-            lcount(i) = count_mask(nid, landmaskid, sc, ec, sr, er)
+            lcount(i) = sum(wmap(sc:ec, sr:er))
          enddo
          call cut(secondP, second_size, s_array, e_array, lcount, T)
          do l2 = 1, secondP
@@ -3516,6 +3608,7 @@ subroutine decompose_npes(n, gnc, gnr, ips, ipe, jps, jpe)
       deallocate(jps_array)
       deallocate(jpe_array)
 
+      deallocate(wmap)
       ios = nf90_close(nid)
       call LIS_verify(ios,'Error in nf90_close in decompose_npes')
    endif
