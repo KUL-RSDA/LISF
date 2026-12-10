@@ -7,6 +7,14 @@
 ! Administrator of the National Aeronautics and Space Administration.
 ! All Rights Reserved.
 !-------------------------END NOTICE -- DO NOT EDIT-----------------------
+! Macros for tracing - Requires ESMF 7_1_0+
+#ifdef ESMF_TRACE
+#define TRACE_ENTER(region) call ESMF_TraceRegionEnter(region)
+#define TRACE_EXIT(region) call ESMF_TraceRegionExit(region)
+#else
+#define TRACE_ENTER(region)
+#define TRACE_EXIT(region)
+#endif
 !BOP
 !
 ! !ROUTINE: get_merra2
@@ -26,6 +34,9 @@ subroutine get_merra2(n, findex)
   use LIS_metforcingMod
   use merra2_forcingMod
   use LIS_constantsMod, only : LIS_CONST_PATH_LEN
+#ifdef ESMF_TRACE
+  use ESMF, only : ESMF_TraceRegionEnter, ESMF_TraceRegionExit
+#endif
 
   implicit none
 
@@ -302,6 +313,9 @@ subroutine get_merra2(n, findex)
   endif
 
   ! Read MERRA2 - Bookend 1 files:
+  ! merra2_read: the daily read (once per simulated day; files, broadcast and
+  ! interpolation to the tiles), as part of metf_get
+  TRACE_ENTER("merra2_read")
   if ( merra2_struc(n)%findtime1 == 1 ) then
      order = 1
      do kk= merra2_struc(n)%st_iterid, merra2_struc(n)%en_iterid
@@ -330,6 +344,7 @@ subroutine get_merra2(n, findex)
              merra2_struc(n)%merraforc2(kk,:,:,:), ferror)
      enddo
   endif
+  TRACE_EXIT("merra2_read")
 
   if ( timenow >= merra2_struc(n)%merra2time2 ) then
      yr1 = LIS_rc%yr

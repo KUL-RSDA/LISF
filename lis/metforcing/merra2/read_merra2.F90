@@ -8,6 +8,14 @@
 ! All Rights Reserved.
 !-------------------------END NOTICE -- DO NOT EDIT-----------------------
 #include "LIS_misc.h"
+! Macros for tracing - Requires ESMF 7_1_0+
+#ifdef ESMF_TRACE
+#define TRACE_ENTER(region) call ESMF_TraceRegionEnter(region)
+#define TRACE_EXIT(region) call ESMF_TraceRegionExit(region)
+#else
+#define TRACE_ENTER(region)
+#define TRACE_EXIT(region)
+#endif
 !BOP
 !
 ! !ROUTINE: read_merra2
@@ -24,6 +32,9 @@ subroutine read_merra2(n, order, month, findex,          &
   use LIS_coreMod,       only : LIS_rc, LIS_domain, LIS_masterproc
 #if (defined SPMD)
   use LIS_mpiMod,        only : LIS_mpi_comm, MPI_REAL
+#endif
+#ifdef ESMF_TRACE
+  use ESMF, only : ESMF_TraceRegionEnter, ESMF_TraceRegionExit
 #endif
   use LIS_logMod
   use LIS_FORC_AttributesMod
@@ -368,14 +379,20 @@ contains
     real    :: buf(c0:c1, r0:r1, 24)
     integer :: varid, ierr
 
+    ! merra2_nc: reading the variable (only the master process reads);
+    ! merra2_bcast: the broadcast, including the wait for the master's read
+    TRACE_ENTER("merra2_nc")
     if(LIS_masterproc) then
        call LIS_verify(nf90_inq_varid(ftn, vname, varid), &
             'nf90_inq_varid failed for '//vname//' in read_merra2')
        call LIS_verify(nf90_get_var(ftn, varid, buf, start=st3, count=ct3), &
             'nf90_get_var failed for '//vname//' in read_merra2')
     endif
+    TRACE_EXIT("merra2_nc")
 #if (defined SPMD)
+    TRACE_ENTER("merra2_bcast")
     call MPI_Bcast(buf, size(buf), MPI_REAL, 0, LIS_mpi_comm, ierr)
+    TRACE_EXIT("merra2_bcast")
 #endif
     fld(c0:c1, r0:r1, :) = buf
 #endif
