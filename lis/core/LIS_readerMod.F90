@@ -31,13 +31,16 @@
 !  (LIS_mpi_comm). It is the same simulation as without the reader on one
 !  process less, and gives the same results.
 !
-!  Only forcing readers that call LIS_reader_get use the reader (MERRA-2);
+!  Only forcing readers that call LIS_reader_get use the reader (MERRA-2,
+!  ERA5); reading ahead is done only in normal runs, not in forecast mode
+!  (which picks the forcing dates at random);
 !  with other forcings it stays idle. The setting is read from lis.config
 !  before MPI and ESMF are set up (LIS_reader_init), so it is not read with
 !  the other settings in LIS_readConfig. Coupled LIS (NU-WRF) does not use it.
 !
 ! !REVISION HISTORY:
-!  10 Dec 2026: first version (sofia_peat)
+!  10 Dec 2026: first version (sofia_peat), MERRA-2
+!  11 Dec 2026: variables of 1 to 3 dimensions, optional variables; ERA5
 !EOP
 module LIS_readerMod
   use LIS_constantsMod, only : LIS_CONST_PATH_LEN
@@ -66,11 +69,13 @@ module LIS_readerMod
   integer, parameter :: MAXCACHE = 256   ! boxes read ahead (reader)
   integer, parameter :: MAXOPEN = 8      ! files kept open (reader)
 
-  ! one request: variable vname of file fname, box start st, count ct
+  ! one request: variable vname (nd dimensions, 1 to 3) of file fname, box
+  ! start st(1:nd), count ct(1:nd); ct(nd+1:3) = 1
   type req_t
      character(len=LIS_CONST_PATH_LEN) :: fname = ''
      character(len=VLEN)               :: vname = ''
-     integer                           :: st(3) = 0, ct(3) = 0
+     integer                           :: nd = 3
+     integer                           :: st(3) = 1, ct(3) = 1
   end type req_t
 
   logical, save :: reader_on = .false.
@@ -187,7 +192,7 @@ contains
     type(cache_t), allocatable :: cache(:)
     character(len=LIS_CONST_PATH_LEN) :: open_name(MAXOPEN)
     integer :: open_id(MAXOPEN), open_next, next
-    integer :: hdr(7), status(MPI_STATUS_SIZE), ierr, k, stat, j
+    integer :: hdr(8), status(MPI_STATUS_SIZE), ierr, k, stat, j
     character(len=NLEN) :: names
     type(req_t) :: r
     real, allocatable :: buf(:,:,:)
@@ -198,13 +203,14 @@ contains
     open_next = 1
     next = 1
     do
-       call MPI_Recv(hdr, 7, MPI_INTEGER, 0, TAG_REQ, rcomm, status, ierr)
+       call MPI_Recv(hdr, 8, MPI_INTEGER, 0, TAG_REQ, rcomm, status, ierr)
        if ( hdr(1) == OP_STOP ) exit
        call MPI_Recv(names, NLEN, MPI_CHARACTER, 0, TAG_NAME, rcomm, status, ierr)
        r%fname = names(1:LIS_CONST_PATH_LEN)
        r%vname = names(LIS_CONST_PATH_LEN+1:)
-       r%st = hdr(2:4)
-       r%ct = hdr(5:7)
+       r%nd = hdr(2)
+       r%st = hdr(3:5)
+       r%ct = hdr(6:8)
        k = find(r)
        if ( hdr(1) == OP_PREFETCH ) then
           if ( k == 0 ) then
@@ -285,7 +291,8 @@ contains
       endif
       nc_read = nf90_inq_varid(ncid, trim(r%vname), varid)
       if ( nc_read /= NF90_NOERR ) return
-      nc_read = nf90_get_var(ncid, varid, buf, start=r%st, count=r%ct)
+      nc_read = nf90_get_var(ncid, varid, buf, start=r%st(1:r%nd), &
+           count=r%ct(1:r%nd))
 #else
       nc_read = -1
 #endif
@@ -297,28 +304,32 @@ contains
 ! !ROUTINE: LIS_reader_get
 !
 ! !DESCRIPTION:
-!  Master process only: variable vname of file fname, box start st, count
-!  ct, through the reader process (from memory if it was read ahead). The
-!  request is recorded for LIS_reader_prefetch. Ends the run if the reader
-!  could not read it.
+!  Master process only: variable vname (1 to 3 dimensions) of file fname,
+!  box start st, count ct, through the reader process (from memory if it was
+!  read ahead). The request is recorded for LIS_reader_prefetch. If the
+!  reader could not read it: with ncstat present, ncstat is the netCDF
+!  status (e.g. NF90_ENOTVAR for an optional variable) and buf is not set;
+!  without it, the run ends.
 !EOP
-  subroutine LIS_reader_get(fname, vname, st, ct, buf)
+  subroutine LIS_reader_get(fname, vname, st, ct, buf, ncstat)
     use LIS_logMod, only : LIS_logunit, LIS_endrun
-    character(len=*), intent(in) :: fname, vname
-    integer, intent(in)          :: st(3), ct(3)
-    real, intent(out)            :: buf(*)
+    character(len=*), intent(in)   :: fname, vname
+    integer, intent(in)            :: st(:), ct(:)
+    real, intent(out)              :: buf(*)
+    integer, intent(out), optional :: ncstat
 #if ( defined SPMD )
+    type(req_t) :: r
     integer :: stat, ierr, status(MPI_STATUS_SIZE)
 
-    call send_req(OP_READ, fname, vname, st, ct)
+    r = make_req(fname, vname, st, ct)
+    call send_req(OP_READ, r)
     if ( nrec < MAXREC ) then
        nrec = nrec + 1
-       rec(nrec)%fname = fname
-       rec(nrec)%vname = vname
-       rec(nrec)%st = st
-       rec(nrec)%ct = ct
+       rec(nrec) = r
     endif
     call MPI_Recv(stat, 1, MPI_INTEGER, rrank, TAG_STAT, rcomm, status, ierr)
+    if ( present(ncstat) ) ncstat = stat
+    if ( stat /= 0 .and. present(ncstat) ) return
     if ( stat /= 0 ) then
 #if ( defined USE_NETCDF3 || defined USE_NETCDF4 )
        write(LIS_logunit,*) '[ERR] forcing reader process: reading ', &
@@ -327,7 +338,7 @@ contains
 #endif
        call LIS_endrun()
     endif
-    call MPI_Recv(buf, product(ct), MPI_REAL, rrank, TAG_DATA, rcomm, &
+    call MPI_Recv(buf, product(r%ct), MPI_REAL, rrank, TAG_DATA, rcomm, &
          status, ierr)
 #endif
   end subroutine LIS_reader_get
@@ -343,6 +354,7 @@ contains
 !EOP
   subroutine LIS_reader_prefetch(oldnames, newnames)
     character(len=*), intent(in) :: oldnames(:), newnames(:)
+    type(req_t) :: r
     integer :: i, j
 
     if ( .not. reader_on .or. .not. is_master ) return
@@ -350,8 +362,9 @@ contains
        do j = 1, size(oldnames)
           if ( len_trim(oldnames(j)) > 0 .and. &
                trim(rec(i)%fname) == trim(oldnames(j)) ) then
-             call send_req(OP_PREFETCH, newnames(j), rec(i)%vname, &
-                  rec(i)%st, rec(i)%ct)
+             r = rec(i)
+             r%fname = newnames(j)
+             call send_req(OP_PREFETCH, r)
              exit
           endif
        enddo
@@ -361,27 +374,39 @@ contains
 
   ! master process only: ends the reader (before LIS ends MPI)
   subroutine LIS_reader_stop()
-    integer :: zero(3)
+    type(req_t) :: r
     if ( .not. reader_on .or. .not. is_master ) return
-    zero = 0
-    call send_req(OP_STOP, '', '', zero, zero)
+    call send_req(OP_STOP, r)
   end subroutine LIS_reader_stop
 
-  subroutine send_req(op, fname, vname, st, ct)
-    integer, intent(in)          :: op, st(3), ct(3)
+  type(req_t) function make_req(fname, vname, st, ct) result(r)
     character(len=*), intent(in) :: fname, vname
+    integer, intent(in)          :: st(:), ct(:)
+    r%fname = fname
+    r%vname = vname
+    r%nd = size(st)
+    r%st = 1
+    r%ct = 1
+    r%st(1:r%nd) = st
+    r%ct(1:r%nd) = ct
+  end function make_req
+
+  subroutine send_req(op, r)
+    integer, intent(in)     :: op
+    type(req_t), intent(in) :: r
 #if ( defined SPMD )
-    integer :: hdr(7), ierr
+    integer :: hdr(8), ierr
     character(len=NLEN) :: names
 
     hdr(1) = op
-    hdr(2:4) = st
-    hdr(5:7) = ct
-    call MPI_Send(hdr, 7, MPI_INTEGER, rrank, TAG_REQ, rcomm, ierr)
+    hdr(2) = r%nd
+    hdr(3:5) = r%st
+    hdr(6:8) = r%ct
+    call MPI_Send(hdr, 8, MPI_INTEGER, rrank, TAG_REQ, rcomm, ierr)
     if ( op /= OP_STOP ) then
        names = ''
-       names(1:LIS_CONST_PATH_LEN) = fname
-       names(LIS_CONST_PATH_LEN+1:) = vname
+       names(1:LIS_CONST_PATH_LEN) = r%fname
+       names(LIS_CONST_PATH_LEN+1:) = r%vname
        call MPI_Send(names, NLEN, MPI_CHARACTER, rrank, TAG_NAME, rcomm, ierr)
     endif
 #endif

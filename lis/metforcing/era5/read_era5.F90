@@ -28,6 +28,8 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
   use LIS_FORC_AttributesMod
   use LIS_metforcingMod, only : LIS_forc
   use era5_forcingMod, only : era5_struc
+  use LIS_readerMod,   only : LIS_reader_on, LIS_reader_get, LIS_reader_prefetch
+  use LIS_constantsMod, only : LIS_CONST_PATH_LEN
 #if (defined USE_NETCDF3 || defined USE_NETCDF4) 
   use netcdf
 #endif
@@ -101,6 +103,9 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
   integer   :: mo,rec_size
   logical   :: read_lnd
   logical   :: read_flag
+  logical   :: use_reader   ! read through the forcing reader process
+  integer   :: yrn, mon     ! the next month (forcing reader process)
+  character(len=LIS_CONST_PATH_LEN) :: nextname
   
   real, allocatable      :: tair(:,:)
   real, allocatable      :: qair(:,:)
@@ -118,6 +123,8 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
 ! __________________________________________________________________________
 
   read_flag = .false.
+  use_reader = LIS_reader_on()
+  ftn = -1
   ! Check if it is the switch of a month
   if(order.eq.1) then
      if(era5_struc(n)%mo1.ne.month) then
@@ -175,7 +182,7 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
         ! then interpolates from its own box (interp_era5_var).
         nb = era5_struc(n)%nbox
 
-        if(LIS_masterproc) call LIS_verify(nf90_open(path=trim(fname), mode=NF90_NOWRITE, &
+        if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_open(path=trim(fname), mode=NF90_NOWRITE, &
              ncid=ftn), 'nf90_open failed in read_era5')
 
         allocate(ps(nb,rec_size))
@@ -320,8 +327,22 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
         endif
         deallocate(lwd)
         
-        if(LIS_masterproc) call LIS_verify(nf90_close(ftn), &
+        if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_close(ftn), &
              'failed to close file in read_era5')
+
+        ! With the forcing reader process: have it read the next month ahead
+        ! (not in forecast mode, where era5files picks dates at random)
+        if(LIS_masterproc .and. use_reader .and. LIS_rc%forecastMode == 0) then
+           yrn = year
+           mon = month + 1
+           if(mon > 12) then
+              mon = 1
+              yrn = year + 1
+           endif
+           call era5files(n, kk, findex, era5_struc(n)%era5dir, yrn, mon, 1, &
+                nextname)
+           call LIS_reader_prefetch((/fname/), (/nextname/))
+        endif
                 
      else
         write(LIS_logunit,*) '[ERR] ',trim(fname)//' does not exist'
@@ -355,7 +376,8 @@ subroutine read_era5(n, kk,order, year, month, day, hour, findex,          &
 contains
 
   ! Reads variable vname (land points x hours) of the open file ftn on the
-  ! master process: land points pg0:pg1, of which it keeps the nbox points of
+  ! master process (with the forcing reader process: of file fname, through
+  ! that process): land points pg0:pg1, of which it keeps the nbox points of
   ! the union box (boxpts), and broadcasts them to all processes into fld
   ! (nbox x rec_size). With found present, a missing variable is not an error:
   ! found is then .false. on all processes and fld is not changed. Every
@@ -375,7 +397,26 @@ contains
     pg0 = era5_struc(n)%pg0
     pg1 = era5_struc(n)%pg1
     exists = .true.
-    if(LIS_masterproc) then
+    if(LIS_masterproc .and. use_reader) then
+       allocate(buf(pg0:pg1, size(fld,2)))
+       if(present(found)) then
+          call LIS_reader_get(fname, vname, (/pg0, 1/), &
+               (/pg1-pg0+1, size(fld,2)/), buf, iret)
+          exists = (iret == nf90_noerr)
+          if(.not.exists .and. iret /= NF90_ENOTVAR) then
+             call LIS_verify(iret, 'reading '//vname//' failed in read_era5')
+          endif
+       else
+          call LIS_reader_get(fname, vname, (/pg0, 1/), &
+               (/pg1-pg0+1, size(fld,2)/), buf)
+       endif
+       if(exists) then
+          do k = 1, era5_struc(n)%nbox
+             fld(k,:) = buf(era5_struc(n)%boxpts(k),:)
+          enddo
+       endif
+       deallocate(buf)
+    elseif(LIS_masterproc) then
        iret = nf90_inq_varid(ftn, vname, varid)
        exists = (iret == nf90_noerr)
        if(.not.exists .and. .not.present(found)) then

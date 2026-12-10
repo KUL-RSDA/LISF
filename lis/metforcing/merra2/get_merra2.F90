@@ -351,9 +351,10 @@ subroutine get_merra2(n, findex)
      enddo
   endif
   ! With the forcing reader process: have it read the next day ahead, while
-  ! the other processes compute this one
+  ! the other processes compute this one (not in forecast mode, where
+  ! merra2files picks dates at random)
   if ( merra2_struc(n)%findtime2 == 1 .and. LIS_reader_on() .and. &
-       LIS_masterproc ) then
+       LIS_masterproc .and. LIS_rc%forecastMode == 0 ) then
      yr3 = yr2; mo3 = mo2; da3 = da2; hr3 = 0; mn3 = 0; ss3 = 0
      call LIS_tick(time3, doy3, gmt3, yr3, mo3, da3, hr3, mn3, ss3, 86400.0)
      nk = merra2_struc(n)%en_iterid - merra2_struc(n)%st_iterid + 1
