@@ -3604,28 +3604,39 @@ subroutine cut(NP, asize, s_array, e_array, lcount, cut_target)
 ! \end{description}
 !
 !EOP
-   integer :: p, i
+   integer :: p, i, last
    integer :: slice_count, before, after
+   real    :: slice_target
 
    s_array(1) = 1
    e_array(NP) = asize
+
+   ! The target of each slice is recomputed from what is left (land points left /
+   ! slices left) instead of using cut_target for every slice: with a fixed
+   ! target, the rounding errors of all cuts added up in the last slice (on a
+   ! 384-process run of a 29 727-point domain, the last process got 514 points
+   ! instead of about 77). cut_target is kept for the interface only.
+   ! Each slice gets at least one row/column.
    do p = 1, NP-1
+      slice_target = real(sum(lcount(s_array(p):asize))) / real(NP - p + 1)
+      last = asize - (NP - p)      ! leave one row/column for each later slice
+      e_array(p) = last            ! if the target is not reached before 'last'
       slice_count = 0
-      do i = s_array(p), asize
+      do i = s_array(p), last
          slice_count = slice_count + lcount(i)
-         if ( slice_count >= cut_target ) then
+         if ( slice_count >= slice_target ) then
             before = (slice_count - lcount(i))
             after = slice_count
-            if ( abs(before-cut_target) < abs(after-cut_target) ) then
+            if ( i > s_array(p) .and. &
+                 abs(before-slice_target) < abs(after-slice_target) ) then
                e_array(p) = i - 1
-               s_array(p+1) = i
             else
                e_array(p) = i
-               s_array(p+1) = i + 1
             endif
             exit
          endif
       enddo
+      s_array(p+1) = e_array(p) + 1
    enddo
 end subroutine cut
 
