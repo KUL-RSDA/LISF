@@ -3329,6 +3329,8 @@ subroutine decompose_npes(n, gnc, gnr, ips, ipe, jps, jpe)
    real, allocatable, dimension(:,:)    :: rmap
    real(8), allocatable, dimension(:,:) :: cost
    logical :: columnwise
+   logical :: uneven
+   integer, allocatable, dimension(:) :: nper, s_strip, e_strip
    !integer :: ncId, nrId, nc, nr
    integer, allocatable, dimension(:) :: lcount, s_array, e_array
    integer, allocatable, dimension(:) :: ips_array, ipe_array, &
@@ -3403,7 +3405,25 @@ subroutine decompose_npes(n, gnc, gnr, ips, ipe, jps, jpe)
          columnwise = .false.
       endif
 
-      write(LIS_logunit,*) '[INFO] producing a ', Pc, ' by ', Pr, ' layout'
+      ! A process count without a near-square factorisation (e.g. a prime
+      ! number, as with the forcing reader process: 47, 191, 383 processes)
+      ! would give long thin strips (383 by 1), narrower than the domain allows.
+      ! Then the domain is cut into about sqrt(N) strips (along its longer
+      ! side, more for a longer domain) with different numbers of processes,
+      ! e.g. 383 = 20 strips of 19 or 20; each process still gets a rectangle.
+      uneven = ( f1 > 4*f2 )
+      if ( uneven ) then
+         firstP = nint(sqrt(real(LIS_npes) * real(first_size) / &
+                            real(second_size)))
+         firstP = max(1, min(firstP, LIS_npes, first_size))
+         allocate(nper(firstP))
+         nper = LIS_npes / firstP
+         nper(1:mod(LIS_npes, firstP)) = nper(1:mod(LIS_npes, firstP)) + 1
+         write(LIS_logunit,*) '[INFO] producing ', firstP, ' strips of ', &
+              minval(nper), ' to ', maxval(nper), ' processes'
+      else
+         write(LIS_logunit,*) '[INFO] producing a ', Pc, ' by ', Pr, ' layout'
+      endif
 
       ! Weight of each grid cell in the decomposition (wmap): 0 for water, 1 for
       ! land, so that the cuts balance the number of land cells; or, with
@@ -3509,6 +3529,42 @@ subroutine decompose_npes(n, gnc, gnr, ips, ipe, jps, jpe)
          call LIS_endrun
       endif
 
+      if ( uneven ) then
+         ! strips with nper processes each: the strips get shares of the weight
+         ! proportional to nper; then each strip is cut into nper pieces
+         allocate(s_strip(firstP), e_strip(firstP))
+         call cut(firstP, first_size, s_strip, e_strip, lcount, 0, nper)
+         deallocate(lcount)
+         allocate(lcount(second_size))
+         allocate(s_array(maxval(nper)), e_array(maxval(nper)))
+         pe = 0
+         do l1 = 1, firstP
+            do i = 1, second_size
+               if ( columnwise ) then   ! strips of columns, cut along the rows
+                  lcount(i) = sum(wmap(s_strip(l1):e_strip(l1), i))
+               else                     ! strips of rows, cut along the columns
+                  lcount(i) = sum(wmap(i, s_strip(l1):e_strip(l1)))
+               endif
+            enddo
+            call cut(nper(l1), second_size, s_array, e_array, lcount, 0)
+            do l2 = 1, nper(l1)
+               if ( columnwise ) then
+                  ips_array(pe) = s_strip(l1)
+                  ipe_array(pe) = e_strip(l1)
+                  jps_array(pe) = s_array(l2)
+                  jpe_array(pe) = e_array(l2)
+               else
+                  jps_array(pe) = s_strip(l1)
+                  jpe_array(pe) = e_strip(l1)
+                  ips_array(pe) = s_array(l2)
+                  ipe_array(pe) = e_array(l2)
+               endif
+               pe = pe + 1
+            enddo
+         enddo
+         deallocate(s_array, e_array, lcount, s_strip, e_strip, nper)
+      else
+
       ! Perform first gross cut of the domain
       gross_target = secondP*T
       allocate(s_array(firstP))
@@ -3565,6 +3621,7 @@ subroutine decompose_npes(n, gnc, gnr, ips, ipe, jps, jpe)
       deallocate(s_array)
       deallocate(e_array)
       deallocate(lcount)
+      endif   ! uneven
 
 #if ( defined SPMD )
       do i = 1, LIS_npes-1
@@ -3663,7 +3720,7 @@ end subroutine decompose_npes
 ! \label{cut}
 !
 ! !INTERFACE:
-subroutine cut(NP, asize, s_array, e_array, lcount, cut_target)
+subroutine cut(NP, asize, s_array, e_array, lcount, cut_target, share)
 ! !USES:
 !  none
    implicit none
@@ -3673,6 +3730,7 @@ subroutine cut(NP, asize, s_array, e_array, lcount, cut_target)
    integer, intent(in), dimension(asize) :: lcount
    integer, intent(in) :: cut_target
    integer, intent(out), dimension(NP) :: s_array, e_array
+   integer, intent(in), dimension(NP), optional :: share
 
 ! !DESCRIPTION:
 ! This routine determines the starting and ending indices for each process.
@@ -3694,6 +3752,8 @@ subroutine cut(NP, asize, s_array, e_array, lcount, cut_target)
 ! \item[cut\_target] target number of land-based grid-cells per cut.
 ! \item[s\_array] array of starting indices
 ! \item[e\_array] array of ending indices
+! \item[share] optional: relative share of each slice (e.g. its number of
+!    processes); without it, all slices get the same share
 ! \end{description}
 !
 !EOP
@@ -3711,7 +3771,12 @@ subroutine cut(NP, asize, s_array, e_array, lcount, cut_target)
    ! instead of about 77). cut_target is kept for the interface only.
    ! Each slice gets at least one row/column.
    do p = 1, NP-1
-      slice_target = real(sum(lcount(s_array(p):asize))) / real(NP - p + 1)
+      if ( present(share) ) then
+         slice_target = real(sum(lcount(s_array(p):asize))) * &
+                        real(share(p)) / real(sum(share(p:NP)))
+      else
+         slice_target = real(sum(lcount(s_array(p):asize))) / real(NP - p + 1)
+      endif
       last = asize - (NP - p)      ! leave one row/column for each later slice
       e_array(p) = last            ! if the target is not reached before 'last'
       slice_count = 0

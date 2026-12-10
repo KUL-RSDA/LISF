@@ -477,7 +477,11 @@ contains
     write(LIS_logunit,*)'[ERR] endrun is being called'
     flush( LIS_logunit )   ! Flush all output to standard output
 #if (defined SPMD) 
-    call mpi_abort (LIS_mpi_comm, 1, ierr)
+    if ( LIS_abort_comm /= -1 ) then
+       call mpi_abort (LIS_abort_comm, 1, ierr)
+    else
+       call mpi_abort (LIS_mpi_comm, 1, ierr)
+    endif
 #else
     error stop 1
 #endif   

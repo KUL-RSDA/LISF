@@ -32,7 +32,11 @@ module LIS_mpiMod
 !
 !EOP
   public :: LIS_mpi_comm
+  public :: LIS_abort_comm
 
   integer :: LIS_mpi_comm = -1
+  ! communicator LIS_endrun aborts, if not LIS_mpi_comm (-1): with the forcing
+  ! reader process (LIS_readerMod) all processes, so that the reader ends too
+  integer :: LIS_abort_comm = -1
 
 end module LIS_mpiMod

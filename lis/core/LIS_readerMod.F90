@@ -129,6 +129,9 @@ contains
     if ( is_reader ) color = 1
     ! key = rank: LIS's processes keep their order, so LIS's master is rank 0
     call MPI_Comm_split(MPI_COMM_WORLD, color, rank, lis_comm, ierr)
+    ! LIS_endrun aborts all processes, the reader too (aborting only LIS's
+    ! communicator left the reader waiting until the time limit)
+    LIS_abort_comm = MPI_COMM_WORLD
     reader_on = .true.
     on = .true.
 #endif
