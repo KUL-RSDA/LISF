@@ -64,7 +64,7 @@ module LIS_readerMod
   integer, parameter :: NLEN = LIS_CONST_PATH_LEN + VLEN
   integer, parameter :: OP_READ = 1, OP_PREFETCH = 2, OP_STOP = 3
   integer, parameter :: TAG_REQ = 7101, TAG_NAME = 7102, &
-                        TAG_STAT = 7103, TAG_DATA = 7104
+                        TAG_STAT = 7103, TAG_DATA = 7104, TAG_TIME = 7105
   integer, parameter :: MAXREC = 256     ! requests recorded per read (master)
   integer, parameter :: MAXCACHE = 256   ! boxes read ahead (reader)
   integer, parameter :: MAXOPEN = 8      ! files kept open (reader)
@@ -199,14 +199,23 @@ contains
     character(len=NLEN) :: names
     type(req_t) :: r
     real, allocatable :: buf(:,:,:)
+    ! timing, reported at the end: reading (incl. opening files), opening only,
+    ! reads asked for before they were read ahead (the master waited for those),
+    ! and time spent waiting for requests
+    double precision :: t_read, t_open, t_demand, t_idle, t0
+    integer :: n_ahead, n_demand, n_open
 
+    t_read = 0d0; t_open = 0d0; t_demand = 0d0; t_idle = 0d0
+    n_ahead = 0; n_demand = 0; n_open = 0
     allocate(cache(MAXCACHE))
     open_name = ''
     open_id = -1
     open_next = 1
     next = 1
     do
+       t0 = MPI_Wtime()
        call MPI_Recv(hdr, 8, MPI_INTEGER, 0, TAG_REQ, rcomm, status, ierr)
+       t_idle = t_idle + (MPI_Wtime() - t0)
        if ( hdr(1) == OP_STOP ) exit
        call MPI_Recv(names, NLEN, MPI_CHARACTER, 0, TAG_NAME, rcomm, status, ierr)
        r%fname = names(1:LIS_CONST_PATH_LEN)
@@ -225,7 +234,7 @@ contains
              allocate(cache(k)%buf(r%ct(1), r%ct(2), r%ct(3)))
              ! a failure (e.g. a day past the end of the data) is kept, and
              ! the box is read again if it is asked for
-             cache(k)%stat = nc_read(r, cache(k)%buf)
+             cache(k)%stat = timed_read(r, cache(k)%buf, .true.)
           endif
        else   ! OP_READ
           if ( k > 0 ) then
@@ -237,7 +246,7 @@ contains
           endif
           if ( .not. allocated(buf) ) then
              allocate(buf(r%ct(1), r%ct(2), r%ct(3)))
-             stat = nc_read(r, buf)
+             stat = timed_read(r, buf, .false.)
           endif
           call MPI_Send(stat, 1, MPI_INTEGER, 0, TAG_STAT, rcomm, ierr)
           if ( stat == 0 ) &
@@ -251,6 +260,10 @@ contains
     enddo
 #endif
     deallocate(cache)
+    ! timing to the master, which writes it to its LIS log (LIS_reader_stop)
+    call MPI_Send([t_read, t_open, t_demand, t_idle, dble(n_ahead), &
+         dble(n_demand), dble(n_open)], 7, MPI_DOUBLE_PRECISION, 0, TAG_TIME, &
+         rcomm, ierr)
     call MPI_Finalize(ierr)
 
   contains
@@ -272,12 +285,31 @@ contains
       enddo
     end function find
 
+    ! nc_read with timing; ahead: read ahead (else asked for and not yet read)
+    integer function timed_read(r, buf, ahead)
+      type(req_t), intent(in) :: r
+      real, intent(out)       :: buf(:,:,:)
+      logical, intent(in)     :: ahead
+      double precision :: t
+      t = MPI_Wtime()
+      timed_read = nc_read(r, buf)
+      t = MPI_Wtime() - t
+      t_read = t_read + t
+      if ( ahead ) then
+         n_ahead = n_ahead + 1
+      else
+         n_demand = n_demand + 1
+         t_demand = t_demand + t
+      endif
+    end function timed_read
+
     ! reads request r into buf; returns the netCDF status (0: fine)
     integer function nc_read(r, buf)
       type(req_t), intent(in) :: r
       real, intent(out)       :: buf(:,:,:)
 #if ( defined USE_NETCDF3 || defined USE_NETCDF4 )
       integer :: i, ncid, varid, ios
+      double precision :: t
       ncid = -1
       do i = 1, MAXOPEN
          if ( open_id(i) /= -1 .and. open_name(i) == r%fname ) ncid = open_id(i)
@@ -287,7 +319,10 @@ contains
          open_next = mod(open_next, MAXOPEN) + 1
          if ( open_id(i) /= -1 ) ios = nf90_close(open_id(i))
          open_id(i) = -1
+         t = MPI_Wtime()
          nc_read = nf90_open(trim(r%fname), NF90_NOWRITE, ncid)
+         t_open = t_open + (MPI_Wtime() - t)
+         n_open = n_open + 1
          if ( nc_read /= NF90_NOERR ) return
          open_id(i) = ncid
          open_name(i) = r%fname
@@ -377,9 +412,27 @@ contains
 
   ! master process only: ends the reader (before LIS ends MPI)
   subroutine LIS_reader_stop()
+    use LIS_logMod, only : LIS_logunit
     type(req_t) :: r
+#if ( defined SPMD )
+    double precision :: t(7)
+    integer :: status(MPI_STATUS_SIZE), ierr
+#endif
     if ( .not. reader_on .or. .not. is_master ) return
     call send_req(OP_STOP, r)
+#if ( defined SPMD )
+    ! the reader's timing: reading (incl. opening files), opening only, reads
+    ! asked for before they were read ahead (the master waited for those),
+    ! and time the reader waited for requests
+    call MPI_Recv(t, 7, MPI_DOUBLE_PRECISION, rrank, TAG_TIME, rcomm, status, ierr)
+    write(LIS_logunit,'(a,i0,a,i0,a,i0,a,i0,a)') &
+         '[INFO] forcing reader process: ', nint(t(5)+t(6)), ' boxes read (', &
+         nint(t(5)), ' ahead, ', nint(t(6)), ' on demand), ', nint(t(7)), &
+         ' files opened'
+    write(LIS_logunit,'(a,f0.2,a,f0.2,a,f0.2,a,f0.2,a)') &
+         '[INFO] forcing reader process: read time ', t(1), ' s (opening ', &
+         t(2), ' s, on demand ', t(3), ' s), waiting for requests ', t(4), ' s'
+#endif
   end subroutine LIS_reader_stop
 
   type(req_t) function make_req(fname, vname, st, ct) result(r)
