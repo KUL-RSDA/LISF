@@ -34,6 +34,7 @@ subroutine get_merra2(n, findex)
   use LIS_metforcingMod
   use merra2_forcingMod
   use LIS_constantsMod, only : LIS_CONST_PATH_LEN
+  use LIS_readerMod,    only : LIS_reader_on, LIS_reader_prefetch
 #ifdef ESMF_TRACE
   use ESMF, only : ESMF_TraceRegionEnter, ESMF_TraceRegionExit
 #endif
@@ -184,6 +185,11 @@ subroutine get_merra2(n, findex)
 
   integer           :: hr_int1, hr_int2
   integer           :: movetime  ! Flag to move bookend2 files to bookend1
+  ! forcing reader process: the files read and the next day's files
+  integer           :: yr3, mo3, da3, hr3, mn3, ss3, doy3, nk, k4
+  real*8            :: time3
+  real              :: gmt3
+  character(len=LIS_CONST_PATH_LEN), allocatable :: oldnames(:), newnames(:)
 
 ! _________________________________________________________
 
@@ -343,6 +349,24 @@ subroutine get_merra2(n, findex)
              findex, slvname, flxname, lfoname, radname, &
              merra2_struc(n)%merraforc2(kk,:,:,:), ferror)
      enddo
+  endif
+  ! With the forcing reader process: have it read the next day ahead, while
+  ! the other processes compute this one
+  if ( merra2_struc(n)%findtime2 == 1 .and. LIS_reader_on() .and. &
+       LIS_masterproc ) then
+     yr3 = yr2; mo3 = mo2; da3 = da2; hr3 = 0; mn3 = 0; ss3 = 0
+     call LIS_tick(time3, doy3, gmt3, yr3, mo3, da3, hr3, mn3, ss3, 86400.0)
+     nk = merra2_struc(n)%en_iterid - merra2_struc(n)%st_iterid + 1
+     allocate(oldnames(4*nk), newnames(4*nk))
+     do kk = merra2_struc(n)%st_iterid, merra2_struc(n)%en_iterid
+        k4 = 4*(kk - merra2_struc(n)%st_iterid)
+        call merra2files(n, kk, findex, merra2_struc(n)%merra2dir, yr2, mo2, &
+             da2, oldnames(k4+1), oldnames(k4+2), oldnames(k4+3), oldnames(k4+4))
+        call merra2files(n, kk, findex, merra2_struc(n)%merra2dir, yr3, mo3, &
+             da3, newnames(k4+1), newnames(k4+2), newnames(k4+3), newnames(k4+4))
+     enddo
+     call LIS_reader_prefetch(oldnames, newnames)
+     deallocate(oldnames, newnames)
   endif
   TRACE_EXIT("merra2_read")
 

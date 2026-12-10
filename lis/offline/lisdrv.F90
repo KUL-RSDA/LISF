@@ -55,20 +55,35 @@
 program lisdrv
 ! !USES:       
   use LIS_coreMod, only : LIS_config_init, LIS_rc
+  use LIS_readerMod, only : LIS_reader_init, LIS_reader_serve, LIS_reader_stop
 #ifdef ESMF_TRACE
   use ESMF
 #endif
 !EOP
   implicit none
+  logical :: reader_on, is_reader
+  integer :: lis_comm
 
 !BOC  
-  call LIS_config_init(cmd_args=.true.)
+  ! optional forcing reader process ("Forcing reader process:" in lis.config):
+  ! the last process only reads forcing files for the others
+  call LIS_reader_init(reader_on, is_reader, lis_comm)
+  if ( is_reader ) then
+     call LIS_reader_serve()   ! until the master ends it; ends MPI
+     stop
+  endif
+  if ( reader_on ) then
+     call LIS_config_init(cmd_args=.true., comm=lis_comm)
+  else
+     call LIS_config_init(cmd_args=.true.)
+  endif
   TRACE_ENTER("LIS_init")
   call lisinit(trim(LIS_rc%runmode)//char(0))
   TRACE_EXIT("LIS_init")
   TRACE_ENTER("LIS_run")
   call lisrun(trim(LIS_rc%runmode)//char(0))
   TRACE_EXIT("LIS_run")
+  call LIS_reader_stop()       ! before lisfinalize, which ends MPI
   call lisfinalize(trim(LIS_rc%runmode)//char(0))
 !EOC
 end program lisdrv

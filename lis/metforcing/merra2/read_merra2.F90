@@ -40,6 +40,7 @@ subroutine read_merra2(n, order, month, findex,          &
   use LIS_FORC_AttributesMod
   use LIS_metforcingMod, only : LIS_forc
   use merra2_forcingMod, only : merra2_struc
+  use LIS_readerMod,     only : LIS_reader_on, LIS_reader_get
 #if (defined USE_NETCDF3 || defined USE_NETCDF4) 
   use netcdf
 #endif
@@ -57,6 +58,7 @@ subroutine read_merra2(n, order, month, findex,          &
   real, intent(inout)          :: merraforc(merra2_struc(n)%nvars, 24, &
        LIS_rc%lnc(n)*LIS_rc%lnr(n))
   integer, intent(out)         :: ferror          
+  logical   :: use_reader   ! read through the forcing reader process
 
 !
 ! !DESCRIPTION:
@@ -134,6 +136,8 @@ subroutine read_merra2(n, order, month, findex,          &
 
 #if (defined USE_NETCDF4) 
   ferror = 0 
+  use_reader = LIS_reader_on()
+  ftn_slv = -1; ftn_flx = -1; ftn_lfo = -1; ftn_rad = -1
   nr_index = merra2_struc(n)%nrold
   nc_index = merra2_struc(n)%ncold
   mo = LIS_rc%lnc(n)*LIS_rc%lnr(n)
@@ -157,10 +161,10 @@ subroutine read_merra2(n, order, month, findex,          &
   inquire(file=slvname,exist=file_exists) 
   if(file_exists) then 
      write(LIS_logunit,*)'[INFO] Reading MERRA-2 file (bookend,', order,' ... ',trim(slvname)
-     if(LIS_masterproc) call LIS_verify(nf90_open(path=trim(slvname), mode=NF90_NOWRITE, &
+     if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_open(path=trim(slvname), mode=NF90_NOWRITE, &
           ncid=ftn_slv), 'nf90_open failed for slvfile in read_merra2')
 
-     call merra2_get_box(ftn_slv, 'PS', ps)
+     call merra2_get_box(ftn_slv, slvname, 'PS', ps)
      
    ! If using the MERRA2 lowest model level forcing (*flx): 
      if(merra2_struc(n)%uselml.eq.1) then 
@@ -172,34 +176,34 @@ subroutine read_merra2(n, order, month, findex,          &
         write(LIS_logunit,*) '[INFO] Reading MERRA-2 file (bookend,',order,' ... '
         write(LIS_logunit,*)  trim(flxname), &
             ' (for lowest model level fields)'
-        if(LIS_masterproc) call LIS_verify(nf90_open(path=trim(flxname), mode=NF90_NOWRITE, &
+        if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_open(path=trim(flxname), mode=NF90_NOWRITE, &
              ncid=ftn_flx), 'nf90_open failed for flxfile in read_merra2')
 
 
-        call merra2_get_box(ftn_flx, 'TLML', tair)
-        call merra2_get_box(ftn_flx, 'QLML', qair)
-        call merra2_get_box(ftn_flx, 'ULML', uwind)
-        call merra2_get_box(ftn_flx, 'VLML', vwind)
-        if(LIS_masterproc) call LIS_verify(nf90_close(ftn_flx), &
+        call merra2_get_box(ftn_flx, flxname, 'TLML', tair)
+        call merra2_get_box(ftn_flx, flxname, 'QLML', qair)
+        call merra2_get_box(ftn_flx, flxname, 'ULML', uwind)
+        call merra2_get_box(ftn_flx, flxname, 'VLML', vwind)
+        if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_close(ftn_flx), &
              'failed to close flxfile in read_merra2')
 
    ! Else use the single-layer fields (e.g., 2m ref. height):
      else
 
-        call merra2_get_box(ftn_slv, 'T2M', tair)
-        call merra2_get_box(ftn_slv, 'QV2M', qair)
+        call merra2_get_box(ftn_slv, slvname, 'T2M', tair)
+        call merra2_get_box(ftn_slv, slvname, 'QV2M', qair)
 
         if(merra2_struc(n)%use2mwind.eq.1) then
-            call merra2_get_box(ftn_slv, 'U2M', uwind)
-            call merra2_get_box(ftn_slv, 'V2M', vwind)
+            call merra2_get_box(ftn_slv, slvname, 'U2M', uwind)
+            call merra2_get_box(ftn_slv, slvname, 'V2M', vwind)
         else
-            call merra2_get_box(ftn_slv, 'U10M', uwind)
-            call merra2_get_box(ftn_slv, 'V10M', vwind)
+            call merra2_get_box(ftn_slv, slvname, 'U10M', uwind)
+            call merra2_get_box(ftn_slv, slvname, 'V10M', vwind)
         endif
            
      endif
 
-     if(LIS_masterproc) call LIS_verify(nf90_close(ftn_slv), &
+     if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_close(ftn_slv), &
           'failed to close slvfile in read_merra2')
 
      call interp_merra2_var(n,findex,month,tair,  1, .false., merraforc)
@@ -218,17 +222,17 @@ subroutine read_merra2(n, order, month, findex,          &
 
      write(LIS_logunit,*) '[INFO] Reading MERRA-2 file (bookend,',order,' ... '
      write(LIS_logunit,*) trim(flxname),' (for corrected precipitation fields)'
-     if(LIS_masterproc) call LIS_verify(nf90_open(path=trim(flxname), mode=NF90_NOWRITE, &
+     if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_open(path=trim(flxname), mode=NF90_NOWRITE, &
           ncid=ftn_flx),'nf90_open failed for flxfile in read_merra2')
      
    ! Read in the *corrected* total precipitation field:
      if(merra2_struc(n)%usecorr.eq.1) then 
 
-        call merra2_get_box(ftn_flx, 'PRECTOTCORR', prectot)
+        call merra2_get_box(ftn_flx, flxname, 'PRECTOTCORR', prectot)
 
      else  ! Original total precip:
 
-        call merra2_get_box(ftn_flx, 'PRECTOT', prectot)
+        call merra2_get_box(ftn_flx, flxname, 'PRECTOT', prectot)
      endif
 
      call interp_merra2_var(n,findex,month,prectot,  8, .true.,merraforc)
@@ -237,7 +241,7 @@ subroutine read_merra2(n, order, month, findex,          &
      if( LIS_FORC_CRainf%selectOpt.eq.1 .and. &
           merra2_struc(n)%usecorr.eq.0 ) then
 
-        call merra2_get_box(ftn_flx, 'PRECCON', preccon)
+        call merra2_get_box(ftn_flx, flxname, 'PRECCON', preccon)
 
         call interp_merra2_var(n,findex,month,preccon,  9, .true.,merraforc)
      endif
@@ -246,7 +250,7 @@ subroutine read_merra2(n, order, month, findex,          &
      if( LIS_FORC_Snowf%selectOpt.eq.1 .and. &
           merra2_struc(n)%usecorr.eq.0 ) then
 
-        call merra2_get_box(ftn_flx, 'PRECSNO', precsno)
+        call merra2_get_box(ftn_flx, flxname, 'PRECSNO', precsno)
 
         call interp_merra2_var(n,findex,month,precsno,  10, .true.,merraforc)
      endif
@@ -254,12 +258,12 @@ subroutine read_merra2(n, order, month, findex,          &
    ! Read in Forcing Height, if selected in the forcing input table:
      if (LIS_FORC_Forc_Hgt%selectOpt.eq.1) then
 
-        call merra2_get_box(ftn_flx, 'HLML', hlml)
+        call merra2_get_box(ftn_flx, flxname, 'HLML', hlml)
 
         call interp_merra2_var(n,findex,month,hlml,  14, .false.,merraforc)
      endif
 
-     if(LIS_masterproc) call LIS_verify(nf90_close(ftn_flx), &
+     if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_close(ftn_flx), &
           'failed to close flxfile in read_merra2')
      
   else
@@ -271,20 +275,20 @@ subroutine read_merra2(n, order, month, findex,          &
   inquire(file=radname,exist=file_exists) 
   if(file_exists) then 
      write(LIS_logunit,*) '[INFO] Reading MERRA-2 file (bookend,',order,' ... ',trim(radname)
-     if(LIS_masterproc) call LIS_verify(nf90_open(path=trim(radname), mode=NF90_NOWRITE, &
+     if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_open(path=trim(radname), mode=NF90_NOWRITE, &
           ncid=ftn_rad), 'nf90_open failed in read_merra2')
 !     call LIS_verify(nf90_inq_varid(ftn_rad,'emis',emisId), &
 !          'nf90_inq_varid failed for emis in read_merra2')
     
-     call merra2_get_box(ftn_rad, 'SWGDN', swgdn)
-     call merra2_get_box(ftn_rad, 'LWGAB', lwgab)
+     call merra2_get_box(ftn_rad, radname, 'SWGDN', swgdn)
+     call merra2_get_box(ftn_rad, radname, 'LWGAB', lwgab)
 !     call LIS_verify(nf90_get_var(ftn_rad,emisId, emis(c0:c1,r0:r1,:), start=st3, count=ct3), &
 !          'nf90_get_var failed for emis in read_merra2')
 
      call interp_merra2_var(n,findex,month,swgdn, 3, .false.,merraforc)
      call interp_merra2_var(n,findex,month,lwgab, 4, .false.,merraforc)
 
-     if(LIS_masterproc) call LIS_verify(nf90_close(ftn_rad), &
+     if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_close(ftn_rad), &
           'failed to close rad file in read_merra2')
   else
      write(LIS_logunit,*) '[ERR] ',trim(radname)//' does not exist'
@@ -311,14 +315,14 @@ subroutine read_merra2(n, order, month, findex,          &
      if(file_exists) then 
        write(LIS_logunit,*) '[INFO] Reading MERRA-2 file (bookend,',order,&
              ' ... ',trim(lfoname)
-       if(LIS_masterproc) call LIS_verify(nf90_open(path=trim(lfoname), mode=NF90_NOWRITE, &
+       if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_open(path=trim(lfoname), mode=NF90_NOWRITE, &
             ncid=ftn_lfo), 'nf90_open failed in read_merra2')
 
        ! Read *corrected* convective precipitation, if selected: 
        if( LIS_FORC_CRainf%selectOpt.eq.1 .and. &
           merra2_struc(n)%usecorr.eq.1 ) then
 
-         call merra2_get_box(ftn_lfo, 'PRECCUCORR', preccon)
+         call merra2_get_box(ftn_lfo, lfoname, 'PRECCUCORR', preccon)
 
          call interp_merra2_var(n,findex,month,preccon, 9,.true.,merraforc)
        endif
@@ -327,33 +331,33 @@ subroutine read_merra2(n, order, month, findex,          &
        if( LIS_FORC_Snowf%selectOpt.eq.1 .and. &
           merra2_struc(n)%usecorr.eq.1 ) then
 
-         call merra2_get_box(ftn_lfo, 'PRECSNOCORR', precsno)
+         call merra2_get_box(ftn_lfo, lfoname, 'PRECSNOCORR', precsno)
 
          call interp_merra2_var(n,findex,month,precsno, 10,.true.,merraforc)
        endif
 
        if(LIS_FORC_SWnet%selectOpt.eq.1) then 
 
-          call merra2_get_box(ftn_lfo, 'SWLAND', swland)
+          call merra2_get_box(ftn_lfo, lfoname, 'SWLAND', swland)
           
           call interp_merra2_var(n,findex,month,swland,11,.false.,merraforc)
        endif
         
         if(LIS_FORC_Pardr%selectOpt.eq.1) then 
 
-           call merra2_get_box(ftn_lfo, 'PARDR', pardr)
+           call merra2_get_box(ftn_lfo, lfoname, 'PARDR', pardr)
            
            call interp_merra2_var(n,findex,month,pardr,12,.false.,merraforc)
         endif
 
         if(LIS_FORC_Pardf%selectOpt.eq.1) then 
 
-           call merra2_get_box(ftn_lfo, 'PARDF', pardf)
+           call merra2_get_box(ftn_lfo, lfoname, 'PARDF', pardf)
            call interp_merra2_var(n,findex,month,pardf,13,.false.,merraforc)
            
         endif
 
-        if(LIS_masterproc) call LIS_verify(nf90_close(ftn_lfo),&
+        if(LIS_masterproc .and. .not.use_reader) call LIS_verify(nf90_close(ftn_lfo),&
              'nf90_close failed for lfofile in read_merra2')
      else
         write(LIS_logunit,*) '[ERR] ',trim(lfoname)//' does not exist'
@@ -366,13 +370,15 @@ subroutine read_merra2(n, order, month, findex,          &
 
 contains
 
-  ! Reads variable vname of the open file ftn (master process only) in the box
+  ! Reads variable vname of the open file ftn (master process only; with the
+  ! forcing reader process: of file fname, through that process) in the box
   ! c0:c1, r0:r1 of all 24 hours, broadcasts it to all processes, and stores it
   ! in the same box of fld (ncold x nrold x 24). Every process must call it in
   ! the same order: all processes read the same files at the same time steps,
   ! and which variables are read depends only on the configuration.
-  subroutine merra2_get_box(ftn, vname, fld)
+  subroutine merra2_get_box(ftn, fname, vname, fld)
     integer, intent(in)          :: ftn
+    character(len=*), intent(in) :: fname
     character(len=*), intent(in) :: vname
     real, intent(inout)          :: fld(:,:,:)
 #if (defined USE_NETCDF4)
@@ -382,7 +388,9 @@ contains
     ! merra2_nc: reading the variable (only the master process reads);
     ! merra2_bcast: the broadcast, including the wait for the master's read
     TRACE_ENTER("merra2_nc")
-    if(LIS_masterproc) then
+    if(LIS_masterproc .and. use_reader) then
+       call LIS_reader_get(fname, vname, st3, ct3, buf)
+    elseif(LIS_masterproc) then
        call LIS_verify(nf90_inq_varid(ftn, vname, varid), &
             'nf90_inq_varid failed for '//vname//' in read_merra2')
        call LIS_verify(nf90_get_var(ftn, varid, buf, start=st3, count=ct3), &

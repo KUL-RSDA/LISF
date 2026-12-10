@@ -1,0 +1,390 @@
+!-----------------------BEGIN NOTICE -- DO NOT EDIT-----------------------
+! NASA Goddard Space Flight Center
+! Land Information System Framework (LISF)
+! Version 7.8
+!
+! Copyright (c) 2026 United States Government as represented by the
+! Administrator of the National Aeronautics and Space Administration.
+! All Rights Reserved.
+!-------------------------END NOTICE -- DO NOT EDIT-----------------------
+#include "LIS_misc.h"
+!BOP
+!
+! !MODULE: LIS_readerMod
+!
+! !DESCRIPTION:
+!  Optional reader process for the meteorological forcing.
+!
+!  With
+!  \begin{verbatim}
+!  Forcing reader process:   .true.
+!  \end{verbatim}
+!  in lis.config, standalone LIS (lisdrv) keeps the last MPI process apart as
+!  a reader. It takes no part in the simulation: it reads boxes of variables
+!  from netCDF files when the LIS master process asks for them
+!  (LIS_reader_get), and sends them back. After a day of forcing has been
+!  read, the master asks the reader to read the next day ahead
+!  (LIS_reader_prefetch); the reader does that while the other processes
+!  compute, so the next day's request is answered from memory.
+!
+!  The simulation runs on the other processes, with its own communicator
+!  (LIS_mpi_comm). It is the same simulation as without the reader on one
+!  process less, and gives the same results.
+!
+!  Only forcing readers that call LIS_reader_get use the reader (MERRA-2);
+!  with other forcings it stays idle. The setting is read from lis.config
+!  before MPI and ESMF are set up (LIS_reader_init), so it is not read with
+!  the other settings in LIS_readConfig. Coupled LIS (NU-WRF) does not use it.
+!
+! !REVISION HISTORY:
+!  10 Dec 2026: first version (sofia_peat)
+!EOP
+module LIS_readerMod
+  use LIS_constantsMod, only : LIS_CONST_PATH_LEN
+#if ( defined SPMD )
+  use LIS_mpiMod
+#endif
+#if ( defined USE_NETCDF3 || defined USE_NETCDF4 )
+  use netcdf
+#endif
+  implicit none
+  private
+
+  public :: LIS_reader_init      ! all processes, before LIS_config_init
+  public :: LIS_reader_serve     ! the reader process: answer requests
+  public :: LIS_reader_on        ! is there a reader process?
+  public :: LIS_reader_get       ! master: read a box through the reader
+  public :: LIS_reader_prefetch  ! master: read the next day ahead
+  public :: LIS_reader_stop      ! master: end the reader
+
+  integer, parameter :: VLEN = 64                       ! variable name length
+  integer, parameter :: NLEN = LIS_CONST_PATH_LEN + VLEN
+  integer, parameter :: OP_READ = 1, OP_PREFETCH = 2, OP_STOP = 3
+  integer, parameter :: TAG_REQ = 7101, TAG_NAME = 7102, &
+                        TAG_STAT = 7103, TAG_DATA = 7104
+  integer, parameter :: MAXREC = 256     ! requests recorded per read (master)
+  integer, parameter :: MAXCACHE = 256   ! boxes read ahead (reader)
+  integer, parameter :: MAXOPEN = 8      ! files kept open (reader)
+
+  ! one request: variable vname of file fname, box start st, count ct
+  type req_t
+     character(len=LIS_CONST_PATH_LEN) :: fname = ''
+     character(len=VLEN)               :: vname = ''
+     integer                           :: st(3) = 0, ct(3) = 0
+  end type req_t
+
+  logical, save :: reader_on = .false.
+  logical, save :: is_master = .false.   ! rank 0: also LIS's master process
+  integer, save :: rcomm = -1            ! copy of MPI_COMM_WORLD: master <-> reader
+  integer, save :: rrank = -1            ! the reader's rank in rcomm (the last)
+  ! the master's requests since the last LIS_reader_prefetch, which repeats
+  ! them for the next day
+  type(req_t), save :: rec(MAXREC)
+  integer, save :: nrec = 0
+
+contains
+
+!BOP
+! !ROUTINE: LIS_reader_init
+!
+! !DESCRIPTION:
+!  Called by all processes before LIS_config_init. Without the setting (or
+!  without MPI) it does nothing: on = .false., and LIS starts as usual.
+!  With it, it starts MPI and splits off the last process as the reader:
+!  is_reader is .true. there, and lis_comm is the communicator of the other
+!  processes, for LIS_config_init(comm=lis_comm).
+!EOP
+  subroutine LIS_reader_init(on, is_reader, lis_comm)
+    logical, intent(out) :: on, is_reader
+    integer, intent(out) :: lis_comm
+#if ( defined SPMD )
+    logical :: inited
+    integer :: ierr, rank, nprocs, color
+#endif
+
+    on = .false.
+    is_reader = .false.
+    lis_comm = -1
+#if ( defined SPMD )
+    if ( .not. config_flag() ) return
+    call MPI_Initialized(inited, ierr)
+    if ( .not. inited ) call MPI_Init(ierr)
+    call MPI_Comm_rank(MPI_COMM_WORLD, rank, ierr)
+    call MPI_Comm_size(MPI_COMM_WORLD, nprocs, ierr)
+    if ( nprocs < 2 ) then
+       write(*,'(a)') '[WARN] Forcing reader process: needs at least 2 MPI '// &
+            'processes; running without it'
+       return
+    endif
+    call MPI_Comm_dup(MPI_COMM_WORLD, rcomm, ierr)
+    rrank = nprocs - 1
+    is_master = ( rank == 0 )
+    is_reader = ( rank == rrank )
+    color = 0
+    if ( is_reader ) color = 1
+    ! key = rank: LIS's processes keep their order, so LIS's master is rank 0
+    call MPI_Comm_split(MPI_COMM_WORLD, color, rank, lis_comm, ierr)
+    reader_on = .true.
+    on = .true.
+#endif
+  end subroutine LIS_reader_init
+
+  ! "Forcing reader process:" in the configuration file (-f/--file, default
+  ! lis.config); .false. if missing
+  logical function config_flag()
+    character(len=*), parameter :: label = 'Forcing reader process:'
+    character(len=LIS_CONST_PATH_LEN) :: fname, arg
+    character(len=1024) :: line
+    integer :: i, nargs, u, ios
+
+    config_flag = .false.
+    fname = 'lis.config'
+    nargs = command_argument_count()
+    i = 1
+    do while ( i <= nargs )
+       call get_command_argument(i, arg)
+       if ( ( trim(arg) == '-f' .or. trim(arg) == '--file' ) .and. i < nargs ) then
+          i = i + 1
+          call get_command_argument(i, fname)
+       endif
+       i = i + 1
+    enddo
+    open(newunit=u, file=trim(fname), status='old', action='read', iostat=ios)
+    if ( ios /= 0 ) return   ! LIS reports a missing configuration later
+    do
+       read(u, '(a)', iostat=ios) line
+       if ( ios /= 0 ) exit
+       line = adjustl(line)
+       if ( line(1:len(label)) == label ) then
+          line = adjustl(line(len(label)+1:))
+          config_flag = ( line(1:2) == '.t' .or. line(1:2) == '.T' .or. &
+                          line(1:1) == 't'  .or. line(1:1) == 'T' )
+          exit
+       endif
+    enddo
+    close(u)
+  end function config_flag
+
+  logical function LIS_reader_on()
+    LIS_reader_on = reader_on
+  end function LIS_reader_on
+
+!BOP
+! !ROUTINE: LIS_reader_serve
+!
+! !DESCRIPTION:
+!  The reader process: answers the master's requests until it is told to
+!  stop, then ends MPI. Boxes read ahead are kept until they are asked for.
+!EOP
+  subroutine LIS_reader_serve()
+#if ( defined SPMD )
+    type cache_t
+       logical           :: used = .false.
+       type(req_t)       :: r
+       integer           :: stat = 0
+       real, allocatable :: buf(:,:,:)
+    end type cache_t
+    type(cache_t), allocatable :: cache(:)
+    character(len=LIS_CONST_PATH_LEN) :: open_name(MAXOPEN)
+    integer :: open_id(MAXOPEN), open_next, next
+    integer :: hdr(7), status(MPI_STATUS_SIZE), ierr, k, stat, j
+    character(len=NLEN) :: names
+    type(req_t) :: r
+    real, allocatable :: buf(:,:,:)
+
+    allocate(cache(MAXCACHE))
+    open_name = ''
+    open_id = -1
+    open_next = 1
+    next = 1
+    do
+       call MPI_Recv(hdr, 7, MPI_INTEGER, 0, TAG_REQ, rcomm, status, ierr)
+       if ( hdr(1) == OP_STOP ) exit
+       call MPI_Recv(names, NLEN, MPI_CHARACTER, 0, TAG_NAME, rcomm, status, ierr)
+       r%fname = names(1:LIS_CONST_PATH_LEN)
+       r%vname = names(LIS_CONST_PATH_LEN+1:)
+       r%st = hdr(2:4)
+       r%ct = hdr(5:7)
+       k = find(r)
+       if ( hdr(1) == OP_PREFETCH ) then
+          if ( k == 0 ) then
+             k = next
+             next = mod(next, MAXCACHE) + 1
+             cache(k)%used = .true.
+             cache(k)%r = r
+             if ( allocated(cache(k)%buf) ) deallocate(cache(k)%buf)
+             allocate(cache(k)%buf(r%ct(1), r%ct(2), r%ct(3)))
+             ! a failure (e.g. a day past the end of the data) is kept, and
+             ! the box is read again if it is asked for
+             cache(k)%stat = nc_read(r, cache(k)%buf)
+          endif
+       else   ! OP_READ
+          if ( k > 0 ) then
+             if ( cache(k)%stat == 0 ) then
+                call move_alloc(cache(k)%buf, buf)
+                stat = 0
+             endif
+             cache(k)%used = .false.
+          endif
+          if ( .not. allocated(buf) ) then
+             allocate(buf(r%ct(1), r%ct(2), r%ct(3)))
+             stat = nc_read(r, buf)
+          endif
+          call MPI_Send(stat, 1, MPI_INTEGER, 0, TAG_STAT, rcomm, ierr)
+          if ( stat == 0 ) &
+               call MPI_Send(buf, size(buf), MPI_REAL, 0, TAG_DATA, rcomm, ierr)
+          deallocate(buf)
+       endif
+    enddo
+#if ( defined USE_NETCDF3 || defined USE_NETCDF4 )
+    do j = 1, MAXOPEN
+       if ( open_id(j) /= -1 ) ierr = nf90_close(open_id(j))
+    enddo
+#endif
+    deallocate(cache)
+    call MPI_Finalize(ierr)
+
+  contains
+
+    ! slot of request r among the boxes read ahead; 0 if none
+    integer function find(r)
+      type(req_t), intent(in) :: r
+      integer :: i
+      find = 0
+      do i = 1, MAXCACHE
+         if ( cache(i)%used ) then
+            if ( cache(i)%r%fname == r%fname .and. &
+                 cache(i)%r%vname == r%vname .and. &
+                 all(cache(i)%r%st == r%st) .and. all(cache(i)%r%ct == r%ct) ) then
+               find = i
+               return
+            endif
+         endif
+      enddo
+    end function find
+
+    ! reads request r into buf; returns the netCDF status (0: fine)
+    integer function nc_read(r, buf)
+      type(req_t), intent(in) :: r
+      real, intent(out)       :: buf(:,:,:)
+#if ( defined USE_NETCDF3 || defined USE_NETCDF4 )
+      integer :: i, ncid, varid, ios
+      ncid = -1
+      do i = 1, MAXOPEN
+         if ( open_id(i) /= -1 .and. open_name(i) == r%fname ) ncid = open_id(i)
+      enddo
+      if ( ncid == -1 ) then   ! open it, closing the file opened longest ago
+         i = open_next
+         open_next = mod(open_next, MAXOPEN) + 1
+         if ( open_id(i) /= -1 ) ios = nf90_close(open_id(i))
+         open_id(i) = -1
+         nc_read = nf90_open(trim(r%fname), NF90_NOWRITE, ncid)
+         if ( nc_read /= NF90_NOERR ) return
+         open_id(i) = ncid
+         open_name(i) = r%fname
+      endif
+      nc_read = nf90_inq_varid(ncid, trim(r%vname), varid)
+      if ( nc_read /= NF90_NOERR ) return
+      nc_read = nf90_get_var(ncid, varid, buf, start=r%st, count=r%ct)
+#else
+      nc_read = -1
+#endif
+    end function nc_read
+#endif
+  end subroutine LIS_reader_serve
+
+!BOP
+! !ROUTINE: LIS_reader_get
+!
+! !DESCRIPTION:
+!  Master process only: variable vname of file fname, box start st, count
+!  ct, through the reader process (from memory if it was read ahead). The
+!  request is recorded for LIS_reader_prefetch. Ends the run if the reader
+!  could not read it.
+!EOP
+  subroutine LIS_reader_get(fname, vname, st, ct, buf)
+    use LIS_logMod, only : LIS_logunit, LIS_endrun
+    character(len=*), intent(in) :: fname, vname
+    integer, intent(in)          :: st(3), ct(3)
+    real, intent(out)            :: buf(*)
+#if ( defined SPMD )
+    integer :: stat, ierr, status(MPI_STATUS_SIZE)
+
+    call send_req(OP_READ, fname, vname, st, ct)
+    if ( nrec < MAXREC ) then
+       nrec = nrec + 1
+       rec(nrec)%fname = fname
+       rec(nrec)%vname = vname
+       rec(nrec)%st = st
+       rec(nrec)%ct = ct
+    endif
+    call MPI_Recv(stat, 1, MPI_INTEGER, rrank, TAG_STAT, rcomm, status, ierr)
+    if ( stat /= 0 ) then
+#if ( defined USE_NETCDF3 || defined USE_NETCDF4 )
+       write(LIS_logunit,*) '[ERR] forcing reader process: reading ', &
+            trim(vname), ' from ', trim(fname), ' failed: ', &
+            trim(nf90_strerror(stat))
+#endif
+       call LIS_endrun()
+    endif
+    call MPI_Recv(buf, product(ct), MPI_REAL, rrank, TAG_DATA, rcomm, &
+         status, ierr)
+#endif
+  end subroutine LIS_reader_get
+
+!BOP
+! !ROUTINE: LIS_reader_prefetch
+!
+! !DESCRIPTION:
+!  Master process only, after a day has been read: asks the reader to read
+!  the same variables and boxes again, from the files newnames(i) instead of
+!  oldnames(i) (e.g. the next day's files). Requests from other files are
+!  not repeated. Starts a new recording.
+!EOP
+  subroutine LIS_reader_prefetch(oldnames, newnames)
+    character(len=*), intent(in) :: oldnames(:), newnames(:)
+    integer :: i, j
+
+    if ( .not. reader_on .or. .not. is_master ) return
+    do i = 1, nrec
+       do j = 1, size(oldnames)
+          if ( len_trim(oldnames(j)) > 0 .and. &
+               trim(rec(i)%fname) == trim(oldnames(j)) ) then
+             call send_req(OP_PREFETCH, newnames(j), rec(i)%vname, &
+                  rec(i)%st, rec(i)%ct)
+             exit
+          endif
+       enddo
+    enddo
+    nrec = 0
+  end subroutine LIS_reader_prefetch
+
+  ! master process only: ends the reader (before LIS ends MPI)
+  subroutine LIS_reader_stop()
+    integer :: zero(3)
+    if ( .not. reader_on .or. .not. is_master ) return
+    zero = 0
+    call send_req(OP_STOP, '', '', zero, zero)
+  end subroutine LIS_reader_stop
+
+  subroutine send_req(op, fname, vname, st, ct)
+    integer, intent(in)          :: op, st(3), ct(3)
+    character(len=*), intent(in) :: fname, vname
+#if ( defined SPMD )
+    integer :: hdr(7), ierr
+    character(len=NLEN) :: names
+
+    hdr(1) = op
+    hdr(2:4) = st
+    hdr(5:7) = ct
+    call MPI_Send(hdr, 7, MPI_INTEGER, rrank, TAG_REQ, rcomm, ierr)
+    if ( op /= OP_STOP ) then
+       names = ''
+       names(1:LIS_CONST_PATH_LEN) = fname
+       names(LIS_CONST_PATH_LEN+1:) = vname
+       call MPI_Send(names, NLEN, MPI_CHARACTER, rrank, TAG_NAME, rcomm, ierr)
+    endif
+#endif
+  end subroutine send_req
+
+end module LIS_readerMod
